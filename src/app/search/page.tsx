@@ -1,0 +1,200 @@
+"use client";
+
+import { useState } from "react";
+import {
+  Loader2,
+  Music2,
+  Radio,
+  Search as SearchIcon,
+  Video,
+  X,
+} from "lucide-react";
+import { searchPiped, type SearchFilter } from "@/lib/piped";
+import type { Track } from "@/types/music";
+import { TrackCard } from "@/components/TrackCard";
+
+export default function SearchPage() {
+  const [query, setQuery] = useState("");
+  const [filter, setFilter] = useState<SearchFilter>("music_songs");
+  const [results, setResults] = useState<Track[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+  const [instanceUsed, setInstanceUsed] = useState<string | null>(null);
+  const [hasSearched, setHasSearched] = useState(false);
+
+  const runSearch = async (searchQuery: string, searchFilter: SearchFilter) => {
+    const trimmed = searchQuery.trim();
+    if (!trimmed) return;
+
+    setLoading(true);
+    setError(null);
+    setHasSearched(true);
+
+    try {
+      const { tracks, instance } = await searchPiped(trimmed, searchFilter);
+      setResults(tracks);
+      setInstanceUsed(instance);
+    } catch (err) {
+      setResults([]);
+      setError(
+        err instanceof Error
+          ? err.message
+          : "ไม่สามารถเชื่อมต่อ Piped API ได้ในขณะนี้"
+      );
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  const handleSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    void runSearch(query, filter);
+  };
+
+  const handleFilterChange = (nextFilter: SearchFilter) => {
+    setFilter(nextFilter);
+    if (query.trim()) {
+      void runSearch(query, nextFilter);
+    }
+  };
+
+  const handleClear = () => {
+    setQuery("");
+    setResults([]);
+    setError(null);
+    setHasSearched(false);
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Header */}
+      <header className="pt-2 space-y-1">
+        <h1 className="text-2xl font-bold text-[var(--text-primary)]">
+          ค้นหาเพลง
+        </h1>
+        <p className="text-xs text-[var(--text-secondary)]">
+          ดึงข้อมูลตรงจาก Piped API พร้อมระบบสลับเซิร์ฟเวอร์สำรองอัตโนมัติ
+        </p>
+      </header>
+
+      {/* Rounded Search Input */}
+      <form onSubmit={handleSubmit} className="space-y-3">
+        <div className="relative flex items-center">
+          <SearchIcon className="w-5 h-5 text-[var(--text-secondary)] absolute left-4 pointer-events-none" />
+          <input
+            type="text"
+            value={query}
+            onChange={(e) => setQuery(e.target.value)}
+            placeholder="พิมพ์ชื่อเพลง หรือชื่อศิลปิน..."
+            enterKeyHint="search"
+            className="w-full rounded-full bg-[var(--bg-card)] border border-[var(--border-soft)] pl-12 pr-24 py-3.5 text-sm sm:text-base text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] shadow-xs outline-none focus:border-[#FFB5A7] dark:focus:border-[#C9BDF4] focus:ring-4 focus:ring-[#FFB5A7]/20 dark:focus:ring-[#C9BDF4]/20 transition-all"
+          />
+
+          <div className="absolute right-2 flex items-center gap-1">
+            {query && (
+              <button
+                type="button"
+                onClick={handleClear}
+                aria-label="Clear search"
+                className="w-8 h-8 rounded-full bg-[var(--bg-elevated)] text-[var(--text-secondary)] flex items-center justify-center active:scale-90 transition-transform cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            )}
+            <button
+              type="submit"
+              disabled={!query.trim() || loading}
+              className="px-4 py-2 rounded-full bg-gradient-to-r from-[#FF9E8A] to-[#F5A9C1] dark:from-[#C9BDF4] dark:to-[#9FE2CB] text-white dark:text-[#1E1C26] text-xs font-bold disabled:opacity-45 active:scale-95 transition-transform cursor-pointer"
+            >
+              {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : "ค้นหา"}
+            </button>
+          </div>
+        </div>
+
+        {/* Filter Pills (music_songs / videos) */}
+        <div className="flex items-center justify-between gap-2 flex-wrap">
+          <div className="inline-flex items-center gap-1.5 p-1 rounded-full bg-[var(--bg-card)] border border-[var(--border-soft)]">
+            <button
+              type="button"
+              onClick={() => handleFilterChange("music_songs")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all active:scale-95 cursor-pointer ${
+                filter === "music_songs"
+                  ? "bg-[#FFE5DD] dark:bg-[#3A3352] text-[#D96953] dark:text-[#E0D6FF]"
+                  : "text-[var(--text-secondary)]"
+              }`}
+            >
+              <Music2 className="w-3.5 h-3.5" />
+              <span>Music Songs</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => handleFilterChange("videos")}
+              className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-xs font-bold transition-all active:scale-95 cursor-pointer ${
+                filter === "videos"
+                  ? "bg-[#E2F5EE] dark:bg-[#293F3C] text-[#4EA88C] dark:text-[#9FE2CB]"
+                  : "text-[var(--text-secondary)]"
+              }`}
+            >
+              <Video className="w-3.5 h-3.5" />
+              <span>Videos</span>
+            </button>
+          </div>
+
+          {instanceUsed && (
+            <span className="inline-flex items-center gap-1 text-[11px] font-medium text-[#5AA88E] dark:text-[#9FE2CB] px-2.5 py-1 rounded-full bg-[#E8F8F2] dark:bg-[#233736]">
+              <Radio className="w-3 h-3" />
+              {instanceUsed.replace("https://", "")}
+            </span>
+          )}
+        </div>
+      </form>
+
+      {/* Error State */}
+      {error && (
+        <div className="rounded-3xl p-4 bg-[#FFE9E9] dark:bg-[#462931] text-xs text-[#C64B58] dark:text-[#FFB3BC] whitespace-pre-line">
+          {error}
+        </div>
+      )}
+
+      {/* Results */}
+      {loading ? (
+        <div className="space-y-2.5">
+          {[1, 2, 3, 4, 5].map((i) => (
+            <div
+              key={i}
+              className="h-[76px] rounded-3xl bg-[var(--bg-card)] border border-[var(--border-soft)] animate-pulse"
+            />
+          ))}
+        </div>
+      ) : results.length > 0 ? (
+        <div className="space-y-2.5">
+          {results.map((track) => (
+            <TrackCard key={track.videoId} track={track} queue={results} />
+          ))}
+        </div>
+      ) : hasSearched && !error ? (
+        <div className="rounded-[2rem] bg-[var(--bg-card)] border border-[var(--border-soft)] p-8 text-center space-y-2">
+          <p className="font-bold text-[var(--text-primary)]">
+            ไม่พบผลลัพธ์สำหรับ &ldquo;{query}&rdquo;
+          </p>
+          <p className="text-xs text-[var(--text-secondary)]">
+            ลองสลับโหมดเป็น Videos หรือใช้คำค้นหาอื่นดูนะ
+          </p>
+        </div>
+      ) : (
+        <div className="rounded-[2rem] bg-[var(--bg-card)] border border-[var(--border-soft)] p-8 text-center space-y-3">
+          <div className="w-14 h-14 mx-auto rounded-full bg-gradient-to-br from-[#FFE5DD] to-[#DDF5EC] dark:from-[#3A3352] dark:to-[#273E3C] flex items-center justify-center text-[#E6745E] dark:text-[#C9BDF4]">
+            <Music2 className="w-6 h-6" />
+          </div>
+          <p className="text-sm font-bold text-[var(--text-primary)]">
+            อยากฟังเพลงอะไรวันนี้?
+          </p>
+          <p className="text-xs text-[var(--text-secondary)]">
+            กดที่เพลงเพื่อฟังทันที หรือกดปุ่มหัวใจ / บวกเพื่อเก็บลงคลังส่วนตัว
+          </p>
+        </div>
+      )}
+    </div>
+  );
+}

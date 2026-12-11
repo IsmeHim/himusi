@@ -1,0 +1,144 @@
+@import "tailwindcss";
+
+@custom-variant dark (&:where(.dark, .dark *));
+
+@theme inline {
+  --color-cream: #FDF8F4;
+  --color-cream-soft: #F7EFE9;
+  --color-charcoal: #1E1C26;
+  --color-charcoal-soft: #292634;
+  --color-peach: #FFB5A7;
+  --color-peach-deep: #FF947E;
+  --color-mint: #A8DFCD;
+  --color-mint-deep: #7ACBB1;
+  --color-pink-pastel: #F8C4D4;
+  --color-lavender: #C9BDF4;
+  --color-ink: #3E3338;
+  --color-ink-muted: #84747C;
+  --font-sans: var(--font-quicksand), var(--font-noto-sans-thai), ui-sans-serif, system-ui, sans-serif;
+}
+
+:root {
+  --bg-main: #FDF8F4;
+  --bg-card: #FFFFFF;
+  --bg-elevated: #F8F0EA;
+  --text-primary: #3E3338;
+  --text-secondary: #84747C;
+  --border-soft: rgba(62, 51, 56, 0.08);
+  --accent-primary: #FF9E8A;
+  --accent-secondary: #8DD7BE;
+  --accent-pink: #F5A9C1;
+}
+
+.dark {
+  --bg-main: #1E1C26;
+  --bg-card: #282534;
+  --bg-elevated: #322E40;
+  --text-primary: #F6F1F8;
+  --text-secondary: #ABA3BA;
+  --border-soft: rgba(246, 241, 248, 0.09);
+  --accent-primary: #C9BDF4;
+  --accent-secondary: #9FE2CB;
+  --accent-pink: #F5B4CA;
+}
+
+html,
+body {
+  background-color: var(--bg-main);
+  color: var(--text-primary);
+  overscroll-behavior-y: none;
+  -webkit-tap-highlight-color: transparent;
+}
+
+/* iOS Safe Area utilities */
+.pt-safe {
+  padding-top: env(safe-area-inset-top, 0px);
+}
+
+.pb-safe {
+  padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+.mb-safe {
+  margin-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+/* Cozy Vinyl Spin Animation */
+@keyframes vinyl-spin {
+  from {
+    transform: rotate(0deg);
+  }
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.animate-vinyl {
+  animation: vinyl-spin 12s linear infinite;
+}
+
+.animate-vinyl-paused {
+  animation: vinyl-spin 12s linear infinite;
+  animation-play-state: paused;
+}
+
+/* Cute Bouncing Soundwave */
+@keyframes soundwave {
+  0%, 100% {
+    transform: scaleY(0.32);
+  }
+  50% {
+    transform: scaleY(1);
+  }
+}
+
+.animate-wave-1 {
+  animation: soundwave 0.75s ease-in-out infinite;
+}
+
+.animate-wave-2 {
+  animation: soundwave 0.6s ease-in-out 0.15s infinite;
+}
+
+.animate-wave-3 {
+  animation: soundwave 0.85s ease-in-out 0.3s infinite;
+}
+
+/* Custom Range Slider for Cozy Scrubbing */
+input[type="range"].cozy-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  background: transparent;
+  cursor: pointer;
+}
+
+input[type="range"].cozy-slider::-webkit-slider-runnable-track {
+  height: 8px;
+  border-radius: 9999px;
+}
+
+input[type="range"].cozy-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 20px;
+  height: 20px;
+  border-radius: 9999px;
+  background: #ffffff;
+  border: 3px solid var(--accent-primary);
+  margin-top: -6px;
+  box-shadow: 0 2px 8px rgba(62, 51, 56, 0.18);
+  transition: transform 0.15s ease;
+}
+
+input[type="range"].cozy-slider:active::-webkit-slider-thumb {
+  transform: scale(1.2);
+}
+
+/* Smooth hide scrollbars */
+.no-scrollbar::-webkit-scrollbar {
+  display: none;
+}
+.no-scrollbar {
+  -ms-overflow-style: none;
+  scrollbar-width: none;
+}

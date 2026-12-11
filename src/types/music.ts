@@ -1,0 +1,25 @@
+export interface Track {
+  videoId: string;
+  title: string;
+  author: string;
+  thumbnail: string;
+  duration: number; // in seconds
+}
+
+export interface FavoriteTrackDoc extends Track {
+  _id?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export interface PlaylistDoc {
+  _id: string;
+  name: string;
+  description?: string;
+  coverColor?: string;
+  tracks: Track[];
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+export type RepeatMode = "off" | "all" | "one";
