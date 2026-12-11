@@ -21,6 +21,14 @@ interface EqGraph {
   high: BiquadFilterNode;
 }
 
+function isIosDevice(): boolean {
+  if (typeof navigator === "undefined") return false;
+  return (
+    /iPad|iPhone|iPod/.test(navigator.userAgent) ||
+    (navigator.platform === "MacIntel" && navigator.maxTouchPoints > 1)
+  );
+}
+
 interface YTPlayer {
   loadVideoById: (videoId: string) => void;
   playVideo: () => void;
@@ -297,6 +305,30 @@ export function AudioPlayerProvider() {
         return;
       }
 
+      // Fast path on Auto: Immediately start native HTML5 <audio> via /api/stream/{videoId}
+      // so iOS Safari locks into native Background Audio & Lock Screen INSIDE the user gesture!
+      if (pref === "auto") {
+        const directUrl = `/api/stream/${encodeURIComponent(currentTrack.videoId)}`;
+        setPlaybackMode("piped");
+        setActiveInstance("Direct .m4a (Background Ready)");
+        audio.src = directUrl;
+        audio.load();
+
+        try {
+          await audio.play();
+          if (!cancelled && latestRequestIdRef.current === streamRequestId) {
+            setIsPlaying(true);
+            setIsLoadingStream(false);
+          }
+        } catch {
+          // If play() rejected due to autoplay or stream error, onError will fallback to Piped/YouTube
+          if (!cancelled && latestRequestIdRef.current === streamRequestId) {
+            setIsLoadingStream(false);
+          }
+        }
+        return;
+      }
+
       try {
         const resolved = await getAudioStreamUrl(currentTrack.videoId);
         if (cancelled || latestRequestIdRef.current !== streamRequestId) return;
@@ -322,72 +354,14 @@ export function AudioPlayerProvider() {
       } catch (pipedErr) {
         if (cancelled || latestRequestIdRef.current !== streamRequestId) return;
 
-        // If user strictly chose Piped Only, surface the error without falling back
-        if (pref === "piped") {
-          setError(
-            pipedErr instanceof Error
-              ? pipedErr.message
-              : "Piped API ไม่พร้อมใช้งานในขณะนี้"
-          );
-          setIsPlaying(false);
-          setIsLoadingStream(false);
-          return;
-        }
-
-        // Auto mode -> Tier 2: Try Direct .m4a Stream (enables iOS Lock Screen, Background Audio & EQ)
-        try {
-          const directUrl = `/api/stream/${encodeURIComponent(currentTrack.videoId)}`;
-          const probe = await fetch(directUrl, {
-            headers: { Range: "bytes=0-1" },
-          });
-          if (cancelled || latestRequestIdRef.current !== streamRequestId) return;
-
-          if (probe.ok || probe.status === 206) {
-            setPlaybackMode("piped");
-            setActiveInstance("Direct .m4a (Background Ready)");
-            audio.src = directUrl;
-            audio.load();
-            try {
-              await audio.play();
-              if (!cancelled && latestRequestIdRef.current === streamRequestId) {
-                setIsPlaying(true);
-              }
-            } catch {
-              if (!cancelled && latestRequestIdRef.current === streamRequestId) {
-                setIsPlaying(false);
-              }
-            }
-            if (!cancelled && latestRequestIdRef.current === streamRequestId) {
-              setIsLoadingStream(false);
-            }
-            return;
-          }
-        } catch {
-          // Fall through to Tier 3 (YouTube IFrame)
-        }
-
-        // Tier 3: Seamless YouTube IFrame Fallback
-        if (cancelled || latestRequestIdRef.current !== streamRequestId) return;
-        try {
-          audio.removeAttribute("src");
-          audio.load();
-          setPlaybackMode("youtube");
-          setActiveInstance("YouTube Player");
-          await ensureYouTubePlayer(currentTrack.videoId);
-          if (!cancelled && latestRequestIdRef.current === streamRequestId) {
-            setIsPlaying(true);
-            setIsLoadingStream(false);
-          }
-        } catch (ytErr) {
-          if (cancelled || latestRequestIdRef.current !== streamRequestId) return;
-          setError(
-            ytErr instanceof Error
-              ? ytErr.message
-              : "ไม่สามารถเชื่อมต่อสตรีมเพลงได้ในขณะนี้"
-          );
-          setIsPlaying(false);
-          setIsLoadingStream(false);
-        }
+        // Piped Only mode
+        setError(
+          pipedErr instanceof Error
+            ? pipedErr.message
+            : "Piped API ไม่พร้อมใช้งานในขณะนี้"
+        );
+        setIsPlaying(false);
+        setIsLoadingStream(false);
       }
     };
 
@@ -407,10 +381,13 @@ export function AudioPlayerProvider() {
     recordPlay,
   ]);
 
-  // Apply Web Audio 3-band EQ + DynamicsCompressor when using Piped direct <audio>
+  // Apply Web Audio 3-band EQ + DynamicsCompressor when using native <audio>
+  // IMPORTANT: Skip Web Audio MediaElementSource on iOS Safari because attaching AudioContext
+  // breaks iOS Lock Screen & Background Audio playback!
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
+    if (isIosDevice()) return;
 
     // Lazily attach Web Audio graph only when user activates a non-normal EQ preset
     if (eqPreset === "normal" && !eqGraphRef.current) return;
@@ -758,10 +735,9 @@ export function AudioPlayerProvider() {
     <>
       <audio
         ref={audioRef}
-        crossOrigin="anonymous"
         playsInline
         preload="auto"
-        className="hidden"
+        className="sr-only"
         onTimeUpdate={(e) => {
           if (usePlayerStore.getState().playbackMode !== "piped") return;
           const audio = e.currentTarget;
@@ -793,13 +769,32 @@ export function AudioPlayerProvider() {
           if (usePlayerStore.getState().playbackMode !== "piped") return;
           const audio = audioRef.current;
           const track = usePlayerStore.getState().currentTrack;
-          if (audio?.src && track) {
-            // If direct stream fails mid-load, fallback to YouTube IFrame automatically
+          if (!audio?.src || !track) return;
+
+          const wasLocalStream = audio.src.includes("/api/stream/");
+          const fallbackToYouTube = () => {
             audio.removeAttribute("src");
             audio.load();
             setPlaybackMode("youtube");
             setActiveInstance("YouTube Player");
             void ensureYouTubePlayer(track.videoId);
+          };
+
+          if (wasLocalStream) {
+            // Try client-side Piped .m4a before falling back to YouTube IFrame
+            getAudioStreamUrl(track.videoId)
+              .then((resolved) => {
+                if (usePlayerStore.getState().currentTrack?.videoId !== track.videoId) {
+                  return;
+                }
+                setActiveInstance(resolved.instance);
+                audio.src = resolved.url;
+                audio.load();
+                audio.play().catch(() => {});
+              })
+              .catch(fallbackToYouTube);
+          } else {
+            fallbackToYouTube();
           }
         }}
       />

@@ -5,9 +5,12 @@ export const dynamic = "force-dynamic";
 const IOS_USER_AGENT =
   "com.google.ios.youtube/20.10.4 (iPhone16,2; U; CPU iOS 18_3_2 like Mac OS X;)";
 
+const MAX_CHUNK_BYTES = 1024 * 1024; // 1MB chunks keep iOS Safari & Vercel fast and under payload limits
+
 interface CachedStream {
   url: string;
   contentType: string;
+  totalLength: number | null;
   expiresAt: number;
 }
 
@@ -17,6 +20,7 @@ interface AdaptiveFormat {
   url?: string;
   mimeType?: string;
   bitrate?: number;
+  contentLength?: string;
 }
 
 async function resolveIosAudioUrl(videoId: string): Promise<CachedStream | null> {
@@ -71,14 +75,68 @@ async function resolveIosAudioUrl(videoId: string): Promise<CachedStream | null>
   const best = mp4Audios[0];
   if (!best?.url) return null;
 
+  const parsedLen = best.contentLength ? parseInt(best.contentLength, 10) : NaN;
   const entry: CachedStream = {
     url: best.url,
     contentType: "audio/mp4",
-    // Cache for 15 minutes (YouTube URLs typically last ~6 hours)
+    totalLength: Number.isFinite(parsedLen) && parsedLen > 0 ? parsedLen : null,
     expiresAt: Date.now() + 15 * 60 * 1000,
   };
   streamUrlCache.set(videoId, entry);
   return entry;
+}
+
+function buildCappedRangeHeader(
+  rawRange: string | null,
+  totalLength: number | null
+): string | null {
+  if (!rawRange) {
+    // Always serve ranged chunks when totalLength is known so iOS Safari seeks & plays in background cleanly
+    if (totalLength) {
+      const end = Math.min(MAX_CHUNK_BYTES - 1, totalLength - 1);
+      return `bytes=0-${end}`;
+    }
+    return null;
+  }
+
+  const match = rawRange.match(/bytes=(\d+)-(\d*)/);
+  if (!match) return rawRange;
+
+  const start = parseInt(match[1], 10);
+  const requestedEnd = match[2] ? parseInt(match[2], 10) : null;
+
+  // Respect tiny probe ranges like iOS Safari's bytes=0-1
+  if (requestedEnd !== null && requestedEnd - start < MAX_CHUNK_BYTES) {
+    return `bytes=${start}-${requestedEnd}`;
+  }
+
+  const maxEnd = start + MAX_CHUNK_BYTES - 1;
+  const cappedEnd =
+    totalLength !== null
+      ? Math.min(requestedEnd ?? maxEnd, maxEnd, totalLength - 1)
+      : Math.min(requestedEnd ?? maxEnd, maxEnd);
+
+  return `bytes=${start}-${Math.max(start, cappedEnd)}`;
+}
+
+export async function HEAD(
+  _request: Request,
+  context: { params: Promise<{ videoId: string }> }
+) {
+  const { videoId } = await context.params;
+  const cleanId = videoId.replace(/[^a-zA-Z0-9_-]/g, "");
+  if (!cleanId) return new Response(null, { status: 400 });
+
+  const resolved = await resolveIosAudioUrl(cleanId);
+  if (!resolved) return new Response(null, { status: 502 });
+
+  const headers = new Headers();
+  headers.set("Content-Type", "audio/mp4");
+  headers.set("Accept-Ranges", "bytes");
+  if (resolved.totalLength) {
+    headers.set("Content-Length", String(resolved.totalLength));
+  }
+  return new Response(null, { status: 200, headers });
 }
 
 export async function GET(
@@ -97,12 +155,16 @@ export async function GET(
       return NextResponse.json({ error: "Stream unavailable" }, { status: 502 });
     }
 
-    const rangeHeader = request.headers.get("range");
+    const cappedRange = buildCappedRangeHeader(
+      request.headers.get("range"),
+      resolved.totalLength
+    );
+
     const fetchHeaders: Record<string, string> = {
       "User-Agent": IOS_USER_AGENT,
     };
-    if (rangeHeader) {
-      fetchHeaders["Range"] = rangeHeader;
+    if (cappedRange) {
+      fetchHeaders["Range"] = cappedRange;
     }
 
     let upstream = await fetch(resolved.url, {
