@@ -2,20 +2,29 @@
 
 import { useState } from "react";
 import {
+  Clock,
   Loader2,
   Music2,
   Radio,
   Search as SearchIcon,
+  Trash2,
   Video,
   X,
 } from "lucide-react";
 import { searchPiped, type SearchFilter } from "@/lib/piped";
 import type { Track } from "@/types/music";
 import { TrackCard } from "@/components/TrackCard";
+import { useSettingsStore } from "@/store/useSettingsStore";
 
 export default function SearchPage() {
+  const defaultSearchFilter = useSettingsStore((s) => s.defaultSearchFilter);
+  const searchHistory = useSettingsStore((s) => s.searchHistory);
+  const addSearchHistory = useSettingsStore((s) => s.addSearchHistory);
+  const removeSearchHistory = useSettingsStore((s) => s.removeSearchHistory);
+  const clearSearchHistory = useSettingsStore((s) => s.clearSearchHistory);
+
   const [query, setQuery] = useState("");
-  const [filter, setFilter] = useState<SearchFilter>("music_songs");
+  const [filter, setFilter] = useState<SearchFilter>(defaultSearchFilter);
   const [results, setResults] = useState<Track[]>([]);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
@@ -26,6 +35,7 @@ export default function SearchPage() {
     const trimmed = searchQuery.trim();
     if (!trimmed) return;
 
+    addSearchHistory(trimmed);
     setLoading(true);
     setError(null);
     setHasSearched(true);
@@ -183,16 +193,66 @@ export default function SearchPage() {
           </p>
         </div>
       ) : (
-        <div className="rounded-[2rem] bg-[var(--bg-card)] border border-[var(--border-soft)] p-8 text-center space-y-3">
-          <div className="w-14 h-14 mx-auto rounded-full bg-gradient-to-br from-[#FFE5DD] to-[#DDF5EC] dark:from-[#3A3352] dark:to-[#273E3C] flex items-center justify-center text-[#E6745E] dark:text-[#C9BDF4]">
-            <Music2 className="w-6 h-6" />
+        <div className="space-y-4">
+          {/* Search History Chips */}
+          {searchHistory.length > 0 && (
+            <section className="rounded-3xl bg-[var(--bg-card)] border border-[var(--border-soft)] p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <h2 className="text-xs font-bold text-[var(--text-primary)] flex items-center gap-1.5">
+                  <Clock className="w-3.5 h-3.5 text-[#FF947E] dark:text-[#C9BDF4]" />
+                  <span>ประวัติการค้นหา</span>
+                </h2>
+                <button
+                  type="button"
+                  onClick={clearSearchHistory}
+                  className="inline-flex items-center gap-1 text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[#D95B66] active:scale-95 transition-all cursor-pointer"
+                >
+                  <Trash2 className="w-3 h-3" />
+                  <span>ล้างทั้งหมด</span>
+                </button>
+              </div>
+
+              <div className="flex flex-wrap gap-2">
+                {searchHistory.map((term) => (
+                  <div
+                    key={term}
+                    className="inline-flex items-center rounded-full bg-[var(--bg-elevated)] border border-[var(--border-soft)] pl-3.5 pr-1.5 py-1 text-xs font-semibold text-[var(--text-primary)]"
+                  >
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setQuery(term);
+                        void runSearch(term, filter);
+                      }}
+                      className="pr-1.5 hover:text-[#D96953] dark:hover:text-[#D5C9FA] transition-colors cursor-pointer"
+                    >
+                      {term}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeSearchHistory(term)}
+                      aria-label={`ลบประวัติ ${term}`}
+                      className="w-5 h-5 rounded-full hover:bg-[var(--bg-card)] text-[var(--text-secondary)] hover:text-[#D95B66] flex items-center justify-center active:scale-90 transition-all cursor-pointer"
+                    >
+                      <X className="w-3 h-3" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            </section>
+          )}
+
+          <div className="rounded-[2rem] bg-[var(--bg-card)] border border-[var(--border-soft)] p-8 text-center space-y-3">
+            <div className="w-14 h-14 mx-auto rounded-full bg-gradient-to-br from-[#FFE5DD] to-[#DDF5EC] dark:from-[#3A3352] dark:to-[#273E3C] flex items-center justify-center text-[#E6745E] dark:text-[#C9BDF4]">
+              <Music2 className="w-6 h-6" />
+            </div>
+            <p className="text-sm font-bold text-[var(--text-primary)]">
+              อยากฟังเพลงอะไรวันนี้?
+            </p>
+            <p className="text-xs text-[var(--text-secondary)]">
+              กดที่เพลงเพื่อฟังทันที หรือกดปุ่มหัวใจ / บวกเพื่อเก็บลงคลังส่วนตัว
+            </p>
           </div>
-          <p className="text-sm font-bold text-[var(--text-primary)]">
-            อยากฟังเพลงอะไรวันนี้?
-          </p>
-          <p className="text-xs text-[var(--text-secondary)]">
-            กดที่เพลงเพื่อฟังทันที หรือกดปุ่มหัวใจ / บวกเพื่อเก็บลงคลังส่วนตัว
-          </p>
         </div>
       )}
     </div>

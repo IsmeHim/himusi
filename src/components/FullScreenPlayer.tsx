@@ -2,11 +2,17 @@
 
 import { useState } from "react";
 import {
+  AudioLines,
   ChevronDown,
+  ChevronUp,
+  CloudRain,
+  GripVertical,
   Heart,
   ListMusic,
   ListPlus,
   Loader2,
+  MicVocal,
+  MoonStar,
   Pause,
   Play,
   Radio,
@@ -17,14 +23,20 @@ import {
   SkipForward,
   Volume2,
   AlertCircle,
+  X,
 } from "lucide-react";
 import { usePlayerStore } from "@/store/usePlayerStore";
 import { useLibraryStore } from "@/store/useLibraryStore";
+import { useSettingsStore, type EqPreset } from "@/store/useSettingsStore";
+import { useAmbientStore } from "@/store/useAmbientStore";
 import { formatDuration } from "@/lib/piped";
 import { SoundWave } from "./SoundWave";
+import { LyricsView } from "./LyricsView";
 
 export function FullScreenPlayer() {
-  const [showQueue, setShowQueue] = useState(false);
+  const [activeTab, setActiveTab] = useState<"cover" | "lyrics" | "queue">("cover");
+  const [dragIndex, setDragIndex] = useState<number | null>(null);
+  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
   const isOpen = usePlayerStore((s) => s.isFullPlayerOpen);
   const setFullPlayerOpen = usePlayerStore((s) => s.setFullPlayerOpen);
@@ -44,6 +56,9 @@ export function FullScreenPlayer() {
   const playNext = usePlayerStore((s) => s.playNext);
   const playPrevious = usePlayerStore((s) => s.playPrevious);
   const playTrack = usePlayerStore((s) => s.playTrack);
+  const reorderQueue = usePlayerStore((s) => s.reorderQueue);
+  const removeFromQueue = usePlayerStore((s) => s.removeFromQueue);
+  const clearUpcomingQueue = usePlayerStore((s) => s.clearUpcomingQueue);
   const seekTo = usePlayerStore((s) => s.seekTo);
   const setVolume = usePlayerStore((s) => s.setVolume);
   const toggleShuffle = usePlayerStore((s) => s.toggleShuffle);
@@ -52,6 +67,33 @@ export function FullScreenPlayer() {
   const favorites = useLibraryStore((s) => s.favorites);
   const toggleFavorite = useLibraryStore((s) => s.toggleFavorite);
   const openPlaylistModal = useLibraryStore((s) => s.openPlaylistModal);
+
+  const sleepEndTime = useSettingsStore((s) => s.sleepEndTime);
+  const sleepAfterTrack = useSettingsStore((s) => s.sleepAfterTrack);
+  const sleepRemainingSec = useSettingsStore((s) => s.sleepRemainingSec);
+  const setSleepModalOpen = useSettingsStore((s) => s.setSleepModalOpen);
+  const eqPreset = useSettingsStore((s) => s.eqPreset);
+  const setEqPreset = useSettingsStore((s) => s.setEqPreset);
+  const playbackMode = usePlayerStore((s) => s.playbackMode);
+
+  const cycleEqPreset = () => {
+    const order: EqPreset[] = ["normal", "bass", "warm", "vocal"];
+    const next = order[(order.indexOf(eqPreset) + 1) % order.length];
+    setEqPreset(next);
+  };
+
+  const eqLabel: Record<EqPreset, string> = {
+    normal: "EQ",
+    bass: "Bass+",
+    warm: "Warm",
+    vocal: "Vocal",
+  };
+
+  const ambientVolumes = useAmbientStore((s) => s.volumes);
+  const setAmbientOpen = useAmbientStore((s) => s.setOpen);
+  const hasAmbient = Object.values(ambientVolumes).some((v) => v > 0);
+
+  const hasSleepTimer = Boolean(sleepEndTime) || sleepAfterTrack;
 
   if (!isOpen || !currentTrack) return null;
 
@@ -95,62 +137,208 @@ export function FullScreenPlayer() {
             )}
           </div>
 
-          <button
-            type="button"
-            onClick={() => setShowQueue((prev) => !prev)}
-            aria-label="Toggle queue"
-            className={`w-11 h-11 rounded-full border flex items-center justify-center shadow-xs active:scale-90 transition-all cursor-pointer ${
-              showQueue
-                ? "bg-[#FFE5DD] dark:bg-[#3A3352] border-[#FFB5A7] dark:border-[#C9BDF4] text-[#E6745E] dark:text-[#D5C9FA]"
-                : "bg-[var(--bg-card)] border-[var(--border-soft)] text-[var(--text-primary)]"
-            }`}
-          >
-            <ListMusic className="w-5 h-5" />
-          </button>
+          <div className="flex items-center gap-1.5">
+            <button
+              type="button"
+              onClick={() => setAmbientOpen(true)}
+              aria-label="Ambient Sound Mixer"
+              className={`w-10 h-10 rounded-full border flex items-center justify-center shadow-xs active:scale-90 transition-all cursor-pointer ${
+                hasAmbient
+                  ? "bg-[#E2F5EE] dark:bg-[#253C39] border-[#8DD7BE] text-[#459D80] dark:text-[#9FE2CB]"
+                  : "bg-[var(--bg-card)] border-[var(--border-soft)] text-[var(--text-primary)]"
+              }`}
+            >
+              <CloudRain className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setSleepModalOpen(true)}
+              aria-label="Sleep Timer"
+              className={`h-10 rounded-full border flex items-center justify-center gap-1 shadow-xs active:scale-90 transition-all cursor-pointer ${
+                hasSleepTimer
+                  ? "px-2.5 bg-[#ECE6FF] dark:bg-[#3A3352] border-[#C9BDF4] text-[#6D5BA8] dark:text-[#D5C9FA]"
+                  : "w-10 bg-[var(--bg-card)] border-[var(--border-soft)] text-[var(--text-primary)]"
+              }`}
+            >
+              <MoonStar className="w-4 h-4 shrink-0" />
+              {hasSleepTimer && (
+                <span className="text-[10px] font-bold tabular-nums">
+                  {sleepAfterTrack ? "จบเพลง" : formatDuration(sleepRemainingSec)}
+                </span>
+              )}
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setActiveTab((prev) => (prev === "lyrics" ? "cover" : "lyrics"))
+              }
+              aria-label="Toggle lyrics"
+              className={`w-10 h-10 rounded-full border flex items-center justify-center shadow-xs active:scale-90 transition-all cursor-pointer ${
+                activeTab === "lyrics"
+                  ? "bg-[#FFE5DD] dark:bg-[#3A3352] border-[#FFB5A7] dark:border-[#C9BDF4] text-[#E6745E] dark:text-[#D5C9FA]"
+                  : "bg-[var(--bg-card)] border-[var(--border-soft)] text-[var(--text-primary)]"
+              }`}
+            >
+              <MicVocal className="w-4 h-4" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() =>
+                setActiveTab((prev) => (prev === "queue" ? "cover" : "queue"))
+              }
+              aria-label="Toggle queue"
+              className={`w-10 h-10 rounded-full border flex items-center justify-center shadow-xs active:scale-90 transition-all cursor-pointer ${
+                activeTab === "queue"
+                  ? "bg-[#FFE5DD] dark:bg-[#3A3352] border-[#FFB5A7] dark:border-[#C9BDF4] text-[#E6745E] dark:text-[#D5C9FA]"
+                  : "bg-[var(--bg-card)] border-[var(--border-soft)] text-[var(--text-primary)]"
+              }`}
+            >
+              <ListMusic className="w-4 h-4" />
+            </button>
+          </div>
         </div>
 
-        {/* Main Content or Queue Drawer */}
-        {showQueue ? (
+        {/* Main Content: Cover, Synced Lyrics, or Queue */}
+        {activeTab === "lyrics" ? (
+          <LyricsView
+            track={currentTrack}
+            currentTime={currentTime}
+            onSeek={seekTo}
+          />
+        ) : activeTab === "queue" ? (
           <div className="flex-1 overflow-y-auto no-scrollbar space-y-2 py-2">
-            <h3 className="text-sm font-bold text-[var(--text-secondary)] mb-3 px-1">
-              Up Next ({queue.length})
-            </h3>
-            {queue.map((item) => {
-              const active = item.videoId === currentTrack.videoId;
-              return (
+            <div className="flex items-center justify-between mb-3 px-1">
+              <h3 className="text-sm font-bold text-[var(--text-secondary)]">
+                Up Next ({queue.length})
+              </h3>
+              {queue.length > 1 && (
                 <button
-                  key={item.videoId}
                   type="button"
-                  onClick={() => playTrack(item, queue)}
-                  className={`w-full flex items-center gap-3 p-2.5 rounded-3xl border text-left transition-all active:scale-[0.98] cursor-pointer ${
-                    active
+                  onClick={clearUpcomingQueue}
+                  className="text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[#D95B66] active:scale-95 transition-all cursor-pointer"
+                >
+                  ล้างคิวถัดไป
+                </button>
+              )}
+            </div>
+            {queue.map((item, idx) => {
+              const active = item.videoId === currentTrack.videoId;
+              const isDragging = dragIndex === idx;
+              const isDragOver = dragOverIndex === idx && dragIndex !== idx;
+
+              return (
+                <div
+                  key={`${item.videoId}-${idx}`}
+                  draggable
+                  onDragStart={(e) => {
+                    setDragIndex(idx);
+                    e.dataTransfer.effectAllowed = "move";
+                  }}
+                  onDragOver={(e) => {
+                    e.preventDefault();
+                    e.dataTransfer.dropEffect = "move";
+                    if (dragOverIndex !== idx) setDragOverIndex(idx);
+                  }}
+                  onDragLeave={() => {
+                    if (dragOverIndex === idx) setDragOverIndex(null);
+                  }}
+                  onDrop={(e) => {
+                    e.preventDefault();
+                    if (dragIndex !== null && dragIndex !== idx) {
+                      reorderQueue(dragIndex, idx);
+                    }
+                    setDragIndex(null);
+                    setDragOverIndex(null);
+                  }}
+                  onDragEnd={() => {
+                    setDragIndex(null);
+                    setDragOverIndex(null);
+                  }}
+                  className={`flex items-center gap-2 p-2 rounded-3xl border transition-all ${
+                    isDragging
+                      ? "opacity-45 scale-[0.98]"
+                      : isDragOver
+                      ? "ring-2 ring-[#FF947E] dark:ring-[#C9BDF4] bg-[#FFF6F2] dark:bg-[#383152]"
+                      : active
                       ? "bg-[#FFF1EB] dark:bg-[#312B44] border-[#FFB5A7] dark:border-[#C9BDF4]"
                       : "bg-[var(--bg-card)] border-[var(--border-soft)]"
                   }`}
                 >
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={item.thumbnail}
-                    alt={item.title}
-                    className="w-11 h-11 rounded-2xl object-cover shrink-0"
-                  />
-                  <div className="flex-1 min-w-0">
-                    <p className="text-sm font-semibold truncate text-[var(--text-primary)]">
-                      {item.title}
-                    </p>
-                    <p className="text-xs truncate text-[var(--text-secondary)]">
-                      {item.author}
-                    </p>
+                  {/* Drag Handle */}
+                  <div
+                    title="ลากเพื่อสลับลำดับ"
+                    className="pl-1 text-[var(--text-secondary)]/60 hover:text-[var(--text-primary)] cursor-grab active:cursor-grabbing shrink-0"
+                  >
+                    <GripVertical className="w-4 h-4" />
                   </div>
+
+                  {/* Track Info (tap to play) */}
+                  <button
+                    type="button"
+                    onClick={() => playTrack(item, queue)}
+                    className="flex items-center gap-2.5 flex-1 min-w-0 text-left active:scale-[0.98] transition-transform cursor-pointer"
+                  >
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={item.thumbnail}
+                      alt={item.title}
+                      className="w-10 h-10 rounded-2xl object-cover shrink-0"
+                    />
+                    <div className="flex-1 min-w-0">
+                      <p className="text-xs sm:text-sm font-semibold truncate text-[var(--text-primary)]">
+                        {item.title}
+                      </p>
+                      <p className="text-[11px] truncate text-[var(--text-secondary)]">
+                        {item.author}
+                      </p>
+                    </div>
+                  </button>
+
                   {active && (
                     <SoundWave
                       playing={isPlaying}
-                      className="text-[#FF947E] dark:text-[#C9BDF4] mr-1"
+                      className="text-[#FF947E] dark:text-[#C9BDF4] shrink-0"
                     />
                   )}
-                </button>
+
+                  {/* Touch-friendly Up/Down + Remove Controls */}
+                  <div className="flex items-center gap-0.5 shrink-0">
+                    <button
+                      type="button"
+                      disabled={idx === 0}
+                      onClick={() => reorderQueue(idx, idx - 1)}
+                      aria-label="เลื่อนขึ้น"
+                      className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] disabled:opacity-25 active:scale-90 transition-all cursor-pointer"
+                    >
+                      <ChevronUp className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      disabled={idx === queue.length - 1}
+                      onClick={() => reorderQueue(idx, idx + 1)}
+                      aria-label="เลื่อนลง"
+                      className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] disabled:opacity-25 active:scale-90 transition-all cursor-pointer"
+                    >
+                      <ChevronDown className="w-3.5 h-3.5" />
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => removeFromQueue(idx)}
+                      aria-label="เอาออกจากคิว"
+                      className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[#FFE6E6] dark:hover:bg-[#492C33] hover:text-[#D95B66] active:scale-90 transition-all cursor-pointer"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
               );
             })}
+            <p className="text-[10px] text-center text-[var(--text-secondary)]/60 pt-2">
+              ลากไอคอนจุดด้านซ้ายเพื่อสลับลำดับ หรือใช้ปุ่มขึ้น/ลงบนมือถือ
+            </p>
           </div>
         ) : (
           <div className="flex-1 flex flex-col justify-center items-center my-2">
@@ -201,27 +389,45 @@ export function FullScreenPlayer() {
               </p>
             </div>
 
-            <div className="flex items-center gap-2 shrink-0">
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={cycleEqPreset}
+                title={
+                  playbackMode === "youtube"
+                    ? "โหมด EQ ใช้ได้เมื่อเล่นผ่าน Piped Direct Stream"
+                    : "สลับโหมด Equalizer (Normal / Bass+ / Warm / Vocal)"
+                }
+                className={`h-10 px-3 rounded-full border text-[11px] font-bold flex items-center gap-1 transition-all active:scale-90 cursor-pointer ${
+                  eqPreset !== "normal"
+                    ? "bg-[#FFE5DD] dark:bg-[#3A3352] border-[#FFB5A7] dark:border-[#C9BDF4] text-[#D96953] dark:text-[#E0D6FF]"
+                    : "bg-[var(--bg-card)] border-[var(--border-soft)] text-[var(--text-secondary)]"
+                }`}
+              >
+                <AudioLines className="w-3.5 h-3.5" />
+                <span>{eqLabel[eqPreset]}</span>
+              </button>
+
               <button
                 type="button"
                 onClick={() => void toggleFavorite(currentTrack)}
                 aria-label="Toggle favorite"
-                className={`w-11 h-11 rounded-full flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
+                className={`w-10 h-10 rounded-full flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
                   favorited
                     ? "bg-[#FFE2EC] dark:bg-[#4A2F42] text-[#EC6B93]"
                     : "bg-[var(--bg-card)] border border-[var(--border-soft)] text-[var(--text-secondary)]"
                 }`}
               >
-                <Heart className={`w-5 h-5 ${favorited ? "fill-current" : ""}`} />
+                <Heart className={`w-4 h-4 ${favorited ? "fill-current" : ""}`} />
               </button>
 
               <button
                 type="button"
                 onClick={() => openPlaylistModal(currentTrack)}
                 aria-label="Add to playlist"
-                className="w-11 h-11 rounded-full bg-[var(--bg-card)] border border-[var(--border-soft)] text-[var(--text-secondary)] hover:text-[#55B293] flex items-center justify-center active:scale-90 transition-all cursor-pointer"
+                className="w-10 h-10 rounded-full bg-[var(--bg-card)] border border-[var(--border-soft)] text-[var(--text-secondary)] hover:text-[#55B293] flex items-center justify-center active:scale-90 transition-all cursor-pointer"
               >
-                <ListPlus className="w-5 h-5" />
+                <ListPlus className="w-4 h-4" />
               </button>
             </div>
           </div>

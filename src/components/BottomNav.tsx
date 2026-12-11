@@ -2,12 +2,13 @@
 
 import Link from "next/link";
 import { usePathname } from "next/navigation";
-import { Heart, ListMusic, Search } from "lucide-react";
+import { Heart, ListMusic, Search, Settings } from "lucide-react";
 
 const NAV_ITEMS = [
   { href: "/", label: "Favorites", icon: Heart },
   { href: "/search", label: "Search", icon: Search },
   { href: "/playlists", label: "Playlists", icon: ListMusic },
+  { href: "/settings", label: "Settings", icon: Settings },
 ];
 
 export function BottomNav() {
@@ -29,7 +30,7 @@ export function BottomNav() {
             <Link
               key={href}
               href={href}
-              className={`flex items-center gap-2 px-5 py-2.5 rounded-full text-xs font-bold transition-all active:scale-95 ${
+              className={`flex items-center gap-1.5 px-3.5 sm:px-4 py-2.5 rounded-full text-xs font-bold transition-all active:scale-95 ${
                 isActive
                   ? "bg-gradient-to-r from-[#FFE5DD] to-[#FCE0EA] dark:from-[#3C3454] dark:to-[#2D4340] text-[#D96953] dark:text-[#E0D6FF] shadow-xs"
                   : "text-[var(--text-secondary)] hover:text-[var(--text-primary)]"

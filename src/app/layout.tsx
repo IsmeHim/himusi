@@ -7,6 +7,9 @@ import { FloatingMiniPlayer } from "@/components/FloatingMiniPlayer";
 import { FullScreenPlayer } from "@/components/FullScreenPlayer";
 import { BottomNav } from "@/components/BottomNav";
 import { AddToPlaylistModal } from "@/components/AddToPlaylistModal";
+import { SleepTimerModal } from "@/components/SleepTimerModal";
+import { AmbientMixer } from "@/components/AmbientMixer";
+import { PasscodeGate } from "@/components/PasscodeGate";
 
 const quicksand = Quicksand({
   subsets: ["latin"],
@@ -74,6 +77,9 @@ export default function RootLayout({
           <FullScreenPlayer />
           <BottomNav />
           <AddToPlaylistModal />
+          <SleepTimerModal />
+          <AmbientMixer />
+          <PasscodeGate />
         </ThemeProvider>
       </body>
     </html>

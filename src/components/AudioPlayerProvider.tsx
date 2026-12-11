@@ -4,6 +4,22 @@ import { useEffect, useRef } from "react";
 import { getAudioStreamUrl } from "@/lib/piped";
 import { usePlayerStore } from "@/store/usePlayerStore";
 import { useLibraryStore } from "@/store/useLibraryStore";
+import { useSettingsStore, type EqPreset } from "@/store/useSettingsStore";
+import { useAmbientStore } from "@/store/useAmbientStore";
+
+const EQ_GAINS: Record<EqPreset, { low: number; mid: number; high: number }> = {
+  normal: { low: 0, mid: 0, high: 0 },
+  bass: { low: 9, mid: -1, high: 1.5 },
+  warm: { low: 4, mid: 1, high: -3.5 },
+  vocal: { low: -2, mid: 4.5, high: 2 },
+};
+
+interface EqGraph {
+  ctx: AudioContext;
+  low: BiquadFilterNode;
+  mid: BiquadFilterNode;
+  high: BiquadFilterNode;
+}
 
 interface YTPlayer {
   loadVideoById: (videoId: string) => void;
@@ -120,12 +136,34 @@ export function AudioPlayerProvider() {
 
   const fetchFavorites = useLibraryStore((s) => s.fetchFavorites);
   const fetchPlaylists = useLibraryStore((s) => s.fetchPlaylists);
+  const fetchHistory = useLibraryStore((s) => s.fetchHistory);
+  const recordPlay = useLibraryStore((s) => s.recordPlay);
 
-  // Hydrate MongoDB favorites & playlists on mount
+  const sleepEndTime = useSettingsStore((s) => s.sleepEndTime);
+  const sleepFadeOut = useSettingsStore((s) => s.sleepFadeOut);
+  const eqPreset = useSettingsStore((s) => s.eqPreset);
+  const setSleepRemainingSec = useSettingsStore((s) => s.setSleepRemainingSec);
+  const cancelSleepTimer = useSettingsStore((s) => s.cancelSleepTimer);
+
+  const preFadeVolumeRef = useRef<number | null>(null);
+  const eqGraphRef = useRef<EqGraph | null>(null);
+
+  const handleTrackEnded = () => {
+    const settings = useSettingsStore.getState();
+    if (settings.sleepAfterTrack) {
+      settings.cancelSleepTimer();
+      usePlayerStore.getState().setIsPlaying(false);
+      return;
+    }
+    usePlayerStore.getState().playNext(true);
+  };
+
+  // Hydrate MongoDB favorites, playlists & history on mount
   useEffect(() => {
     void fetchFavorites();
     void fetchPlaylists();
-  }, [fetchFavorites, fetchPlaylists]);
+    void fetchHistory();
+  }, [fetchFavorites, fetchPlaylists, fetchHistory]);
 
   const ensureYouTubePlayer = async (videoId: string): Promise<void> => {
     const YT = await loadYouTubeIframeAPI();
@@ -186,7 +224,7 @@ export function AudioPlayerProvider() {
                 } else if (event.data === 3) {
                   usePlayerStore.getState().setIsLoadingStream(true);
                 } else if (event.data === 0) {
-                  usePlayerStore.getState().playNext(true);
+                  handleTrackEnded();
                 }
               },
               onError: () => {
@@ -215,6 +253,9 @@ export function AudioPlayerProvider() {
     latestRequestIdRef.current = streamRequestId;
     let cancelled = false;
 
+    // Record play in MongoDB history (non-blocking)
+    void recordPlay(currentTrack);
+
     const loadAndPlay = async () => {
       setIsLoadingStream(true);
       setError(null);
@@ -227,6 +268,33 @@ export function AudioPlayerProvider() {
         } catch {
           // ignore
         }
+      }
+
+      const pref = useSettingsStore.getState().playbackPreference;
+
+      // Fast path: user explicitly chose YouTube IFrame mode
+      if (pref === "youtube") {
+        try {
+          audio.removeAttribute("src");
+          audio.load();
+          setPlaybackMode("youtube");
+          setActiveInstance("YouTube Player");
+          await ensureYouTubePlayer(currentTrack.videoId);
+          if (!cancelled && latestRequestIdRef.current === streamRequestId) {
+            setIsPlaying(true);
+            setIsLoadingStream(false);
+          }
+        } catch (ytErr) {
+          if (cancelled || latestRequestIdRef.current !== streamRequestId) return;
+          setError(
+            ytErr instanceof Error
+              ? ytErr.message
+              : "ไม่สามารถเชื่อมต่อ YouTube Player ได้"
+          );
+          setIsPlaying(false);
+          setIsLoadingStream(false);
+        }
+        return;
       }
 
       try {
@@ -251,10 +319,22 @@ export function AudioPlayerProvider() {
         if (!cancelled && latestRequestIdRef.current === streamRequestId) {
           setIsLoadingStream(false);
         }
-      } catch {
-        // Piped public instances blocked or down -> Seamless YouTube IFrame Fallback
+      } catch (pipedErr) {
         if (cancelled || latestRequestIdRef.current !== streamRequestId) return;
 
+        // If user strictly chose Piped Only, surface the error without falling back
+        if (pref === "piped") {
+          setError(
+            pipedErr instanceof Error
+              ? pipedErr.message
+              : "Piped API ไม่พร้อมใช้งานในขณะนี้"
+          );
+          setIsPlaying(false);
+          setIsLoadingStream(false);
+          return;
+        }
+
+        // Auto mode -> Seamless YouTube IFrame Fallback
         try {
           audio.removeAttribute("src");
           audio.load();
@@ -291,7 +371,137 @@ export function AudioPlayerProvider() {
     setIsLoadingStream,
     setIsPlaying,
     setPlaybackMode,
+    recordPlay,
   ]);
+
+  // Apply Web Audio 3-band EQ + DynamicsCompressor when using Piped direct <audio>
+  useEffect(() => {
+    const audio = audioRef.current;
+    if (!audio) return;
+
+    // Lazily attach Web Audio graph only when user activates a non-normal EQ preset
+    if (eqPreset === "normal" && !eqGraphRef.current) return;
+
+    try {
+      if (!eqGraphRef.current && typeof window !== "undefined") {
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext })
+            .webkitAudioContext;
+        if (!AudioCtx) return;
+
+        const ctx = new AudioCtx();
+        const source = ctx.createMediaElementSource(audio);
+
+        const low = ctx.createBiquadFilter();
+        low.type = "lowshelf";
+        low.frequency.value = 85;
+
+        const mid = ctx.createBiquadFilter();
+        mid.type = "peaking";
+        mid.frequency.value = 1800;
+        mid.Q.value = 1.0;
+
+        const high = ctx.createBiquadFilter();
+        high.type = "highshelf";
+        high.frequency.value = 4800;
+
+        const compressor = ctx.createDynamicsCompressor();
+        compressor.threshold.value = -10;
+        compressor.ratio.value = 4;
+
+        source.connect(low);
+        low.connect(mid);
+        mid.connect(high);
+        high.connect(compressor);
+        compressor.connect(ctx.destination);
+
+        eqGraphRef.current = { ctx, low, mid, high };
+      }
+
+      const graph = eqGraphRef.current;
+      if (!graph) return;
+
+      if (graph.ctx.state === "suspended" && isPlaying) {
+        void graph.ctx.resume();
+      }
+
+      const gains = EQ_GAINS[eqPreset] ?? EQ_GAINS.normal;
+      const now = graph.ctx.currentTime;
+      graph.low.gain.setTargetAtTime(gains.low, now, 0.08);
+      graph.mid.gain.setTargetAtTime(gains.mid, now, 0.08);
+      graph.high.gain.setTargetAtTime(gains.high, now, 0.08);
+    } catch {
+      // Ignore Web Audio graph errors on restricted browsers
+    }
+  }, [eqPreset, isPlaying]);
+
+  // Sleep Timer countdown & gentle 10-second volume fade-out
+  useEffect(() => {
+    if (!sleepEndTime) {
+      if (preFadeVolumeRef.current !== null) {
+        usePlayerStore.getState().setVolume(preFadeVolumeRef.current);
+        preFadeVolumeRef.current = null;
+      }
+      return;
+    }
+
+    const tick = () => {
+      const remainingMs = sleepEndTime - Date.now();
+      const remainingSec = Math.max(0, Math.ceil(remainingMs / 1000));
+      setSleepRemainingSec(remainingSec);
+
+      // Gentle fade-out in the last 10 seconds
+      if (sleepFadeOut && remainingSec <= 10 && remainingSec > 0) {
+        if (preFadeVolumeRef.current === null) {
+          preFadeVolumeRef.current = usePlayerStore.getState().volume;
+        }
+        const factor = remainingSec / 10;
+        const fadedVol = Math.max(0.05, preFadeVolumeRef.current * factor);
+        if (audioRef.current) audioRef.current.volume = fadedVol;
+        if (ytPlayerRef.current && ytReadyRef.current) {
+          try {
+            ytPlayerRef.current.setVolume(Math.round(fadedVol * 100));
+          } catch {
+            // ignore
+          }
+        }
+      }
+
+      if (remainingMs <= 0) {
+        // Time's up -> pause both engines
+        if (audioRef.current) audioRef.current.pause();
+        if (ytPlayerRef.current && ytReadyRef.current) {
+          try {
+            ytPlayerRef.current.pauseVideo();
+          } catch {
+            // ignore
+          }
+        }
+        usePlayerStore.getState().setIsPlaying(false);
+        useAmbientStore.getState().stopAll();
+
+        // Restore original volume for the next time user hits play
+        if (preFadeVolumeRef.current !== null) {
+          const orig = preFadeVolumeRef.current;
+          preFadeVolumeRef.current = null;
+          if (audioRef.current) audioRef.current.volume = orig;
+          if (ytPlayerRef.current && ytReadyRef.current) {
+            try {
+              ytPlayerRef.current.setVolume(Math.round(orig * 100));
+            } catch {
+              // ignore
+            }
+          }
+        }
+        cancelSleepTimer();
+      }
+    };
+
+    tick();
+    const timer = setInterval(tick, 1000);
+    return () => clearInterval(timer);
+  }, [sleepEndTime, sleepFadeOut, setSleepRemainingSec, cancelSleepTimer]);
 
   // Poll progress while playing in YouTube fallback mode
   useEffect(() => {
@@ -307,7 +517,7 @@ export function AudioPlayerProvider() {
       } catch {
         // ignore
       }
-    }, 500);
+    }, 150);
 
     return () => clearInterval(interval);
   }, [playbackMode, isPlaying, setProgress]);
@@ -515,6 +725,7 @@ export function AudioPlayerProvider() {
     <>
       <audio
         ref={audioRef}
+        crossOrigin="anonymous"
         playsInline
         preload="auto"
         className="hidden"
@@ -542,7 +753,7 @@ export function AudioPlayerProvider() {
         }}
         onEnded={() => {
           if (usePlayerStore.getState().playbackMode === "piped") {
-            playNext(true);
+            handleTrackEnded();
           }
         }}
         onError={() => {

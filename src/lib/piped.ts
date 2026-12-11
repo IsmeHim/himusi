@@ -1,6 +1,7 @@
 "use client";
 
 import type { Track } from "@/types/music";
+import { useSettingsStore } from "@/store/useSettingsStore";
 
 const CUSTOM_INSTANCE = process.env.NEXT_PUBLIC_PIPED_INSTANCE?.trim();
 
@@ -59,10 +60,19 @@ export interface ResolvedAudioStream {
 }
 
 function getOrderedInstances(): string[] {
-  if (!preferredInstance) return [...PIPED_INSTANCES];
+  const customFromSettings =
+    typeof window !== "undefined"
+      ? useSettingsStore.getState().customPipedInstance
+      : "";
+
+  const baseList = customFromSettings
+    ? [customFromSettings, ...PIPED_INSTANCES.filter((i) => i !== customFromSettings)]
+    : [...PIPED_INSTANCES];
+
+  if (!preferredInstance || customFromSettings) return baseList;
   return [
     preferredInstance,
-    ...PIPED_INSTANCES.filter((inst) => inst !== preferredInstance),
+    ...baseList.filter((inst) => inst !== preferredInstance),
   ];
 }
 
@@ -246,4 +256,70 @@ export async function getAudioStreamUrl(videoId: string): Promise<ResolvedAudioS
 
 export function getActivePipedInstance(): string {
   return preferredInstance ?? PIPED_INSTANCES[0];
+}
+
+export function extractPlaylistId(urlOrId: string): string {
+  const trimmed = urlOrId.trim();
+  if (!trimmed) return "";
+  try {
+    if (trimmed.includes("list=")) {
+      const parsed = new URL(
+        trimmed.startsWith("http") ? trimmed : `https://youtube.com/${trimmed}`
+      );
+      const id = parsed.searchParams.get("list");
+      if (id) return id;
+    }
+  } catch {
+    // fall through
+  }
+  return trimmed;
+}
+
+interface PipedPlaylistResponse {
+  name?: string;
+  relatedStreams?: PipedSearchItem[];
+}
+
+export async function fetchPipedPlaylist(
+  urlOrId: string
+): Promise<{ name: string; tracks: Track[]; instance: string }> {
+  const playlistId = extractPlaylistId(urlOrId);
+  if (!playlistId) {
+    throw new Error("ไม่พบ Playlist ID ในลิงก์ที่วาง");
+  }
+
+  const { data, instance } = await requestPipedWithFallback<PipedPlaylistResponse>(
+    `/playlists/${encodeURIComponent(playlistId)}`
+  );
+
+  const items = Array.isArray(data.relatedStreams) ? data.relatedStreams : [];
+  const tracks: Track[] = [];
+  const seen = new Set<string>();
+
+  for (const item of items) {
+    if (!item.url || !item.title) continue;
+    const videoId = extractVideoId(item.url);
+    if (!videoId || seen.has(videoId)) continue;
+    seen.add(videoId);
+
+    tracks.push({
+      videoId,
+      title: item.title,
+      author: item.uploaderName || "Unknown Artist",
+      thumbnail:
+        item.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+      duration:
+        typeof item.duration === "number" && item.duration > 0 ? item.duration : 0,
+    });
+  }
+
+  if (tracks.length === 0) {
+    throw new Error("ไม่พบเพลงในเพลย์ลิสต์นี้ (อาจเป็นเพลย์ลิสต์ส่วนตัว)");
+  }
+
+  return {
+    name: (data.name || "Imported Playlist").trim(),
+    tracks,
+    instance,
+  };
 }

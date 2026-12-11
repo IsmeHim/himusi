@@ -1,11 +1,18 @@
 "use client";
 
 import { create } from "zustand";
-import type { FavoriteTrackDoc, PlaylistDoc, Track } from "@/types/music";
+import type {
+  FavoriteTrackDoc,
+  PlayHistoryDoc,
+  PlaylistDoc,
+  Track,
+} from "@/types/music";
 
 interface LibraryState {
   favorites: FavoriteTrackDoc[];
   playlists: PlaylistDoc[];
+  recentTracks: PlayHistoryDoc[];
+  topTracks: PlayHistoryDoc[];
   loadingFavorites: boolean;
   loadingPlaylists: boolean;
   dbError: string | null;
@@ -13,9 +20,12 @@ interface LibraryState {
 
   fetchFavorites: () => Promise<void>;
   fetchPlaylists: () => Promise<void>;
+  fetchHistory: () => Promise<void>;
+  recordPlay: (track: Track) => Promise<void>;
   isFavorite: (videoId: string) => boolean;
   toggleFavorite: (track: Track) => Promise<void>;
   createPlaylist: (name: string, description?: string, coverColor?: string) => Promise<PlaylistDoc | null>;
+  importPlaylist: (name: string, tracks: Track[], coverColor?: string) => Promise<PlaylistDoc | null>;
   deletePlaylist: (id: string) => Promise<boolean>;
   addTrackToPlaylist: (playlistId: string, track: Track) => Promise<boolean>;
   removeTrackFromPlaylist: (playlistId: string, videoId: string) => Promise<boolean>;
@@ -26,6 +36,8 @@ interface LibraryState {
 export const useLibraryStore = create<LibraryState>((set, get) => ({
   favorites: [],
   playlists: [],
+  recentTracks: [],
+  topTracks: [],
   loadingFavorites: false,
   loadingPlaylists: false,
   dbError: null,
@@ -64,6 +76,41 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       });
     } finally {
       set({ loadingPlaylists: false });
+    }
+  },
+
+  fetchHistory: async () => {
+    try {
+      const res = await fetch("/api/history", { cache: "no-store" });
+      if (!res.ok) return;
+      const data = await res.json();
+      set({
+        recentTracks: data.recent || [],
+        topTracks: data.top || [],
+      });
+    } catch {
+      // ignore non-fatal history load error
+    }
+  },
+
+  recordPlay: async (track) => {
+    try {
+      const res = await fetch("/api/history", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({
+          videoId: track.videoId,
+          title: track.title,
+          author: track.author,
+          thumbnail: track.thumbnail,
+          duration: track.duration,
+        }),
+      });
+      if (res.ok) {
+        void get().fetchHistory();
+      }
+    } catch {
+      // ignore
     }
   },
 
@@ -132,6 +179,28 @@ export const useLibraryStore = create<LibraryState>((set, get) => ({
       const data = await res.json();
       if (!res.ok || !data.playlist) {
         set({ dbError: data.error || "Failed to create playlist" });
+        return null;
+      }
+      set((state) => ({
+        playlists: [data.playlist, ...state.playlists],
+        dbError: null,
+      }));
+      return data.playlist as PlaylistDoc;
+    } catch {
+      return null;
+    }
+  },
+
+  importPlaylist: async (name, tracks, coverColor = "mint") => {
+    try {
+      const res = await fetch("/api/playlists/import", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ name, tracks, coverColor }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.playlist) {
+        set({ dbError: data.error || "Failed to import playlist" });
         return null;
       }
       set((state) => ({

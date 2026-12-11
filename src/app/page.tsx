@@ -2,7 +2,9 @@
 
 import Link from "next/link";
 import {
+  Clock,
   Disc3,
+  Flame,
   Heart,
   Moon,
   Play,
@@ -16,14 +18,19 @@ import { useLibraryStore } from "@/store/useLibraryStore";
 import { usePlayerStore } from "@/store/usePlayerStore";
 import { useTheme } from "@/components/ThemeProvider";
 import { TrackCard } from "@/components/TrackCard";
+import { RecommendedShelf } from "@/components/RecommendedShelf";
 
 export default function HomePage() {
   const favorites = useLibraryStore((s) => s.favorites);
+  const recentTracks = useLibraryStore((s) => s.recentTracks);
+  const topTracks = useLibraryStore((s) => s.topTracks);
   const loadingFavorites = useLibraryStore((s) => s.loadingFavorites);
   const dbError = useLibraryStore((s) => s.dbError);
   const fetchFavorites = useLibraryStore((s) => s.fetchFavorites);
+  const fetchHistory = useLibraryStore((s) => s.fetchHistory);
 
   const playQueue = usePlayerStore((s) => s.playQueue);
+  const playTrack = usePlayerStore((s) => s.playTrack);
   const { theme, toggleTheme } = useTheme();
 
   return (
@@ -47,7 +54,10 @@ export default function HomePage() {
         <div className="flex items-center gap-2">
           <button
             type="button"
-            onClick={() => void fetchFavorites()}
+            onClick={() => {
+              void fetchFavorites();
+              void fetchHistory();
+            }}
             aria-label="Refresh favorites"
             className="w-10 h-10 rounded-full bg-[var(--bg-card)] border border-[var(--border-soft)] flex items-center justify-center text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-90 transition-all cursor-pointer"
           >
@@ -128,6 +138,92 @@ export default function HomePage() {
           </p>
         </div>
       )}
+
+      {/* Recently Played Shelf */}
+      {recentTracks.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between px-1">
+            <h3 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
+              <Clock className="w-4 h-4 text-[#FF947E] dark:text-[#C9BDF4]" />
+              <span>ฟังต่อจากเมื่อกี้</span>
+            </h3>
+            <span className="text-xs font-semibold text-[var(--text-secondary)]">
+              Recently Played
+            </span>
+          </div>
+
+          <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1 -mx-1 px-1">
+            {recentTracks.map((track) => (
+              <button
+                key={track.videoId}
+                type="button"
+                onClick={() => playTrack(track, recentTracks)}
+                className="w-32 shrink-0 rounded-3xl bg-[var(--bg-card)] border border-[var(--border-soft)] p-2.5 text-left space-y-2 hover:border-[#FFB5A7]/60 dark:hover:border-[#C9BDF4]/50 active:scale-95 transition-all cursor-pointer"
+              >
+                <div className="relative w-full aspect-square rounded-2xl overflow-hidden bg-[var(--bg-elevated)]">
+                  {/* eslint-disable-next-line @next/next/no-img-element */}
+                  <img
+                    src={track.thumbnail}
+                    alt={track.title}
+                    className="w-full h-full object-cover"
+                    loading="lazy"
+                  />
+                  <span className="absolute bottom-1.5 right-1.5 w-7 h-7 rounded-full bg-white/90 dark:bg-[#1E1C26]/85 text-[#E6745E] dark:text-[#C9BDF4] flex items-center justify-center shadow-sm">
+                    <Play className="w-3.5 h-3.5 fill-current translate-x-[0.5px]" />
+                  </span>
+                </div>
+                <div className="min-w-0">
+                  <p className="text-xs font-bold text-[var(--text-primary)] truncate">
+                    {track.title}
+                  </p>
+                  <p className="text-[11px] text-[var(--text-secondary)] truncate">
+                    {track.author}
+                  </p>
+                </div>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Top Most Played Pills */}
+      {topTracks.length > 0 && (
+        <section className="space-y-3">
+          <div className="flex items-center justify-between px-1">
+            <h3 className="text-base font-bold text-[var(--text-primary)] flex items-center gap-2">
+              <Flame className="w-4 h-4 text-[#F49EB8] dark:text-[#9FE2CB]" />
+              <span>เพลงที่ฟังบ่อย</span>
+            </h3>
+            <span className="text-xs font-semibold text-[var(--text-secondary)]">
+              Top Songs
+            </span>
+          </div>
+
+          <div className="flex gap-2 overflow-x-auto no-scrollbar pb-1 -mx-1 px-1">
+            {topTracks.slice(0, 6).map((track, idx) => (
+              <button
+                key={track.videoId}
+                type="button"
+                onClick={() => playTrack(track, topTracks)}
+                className="flex items-center gap-2.5 pl-2 pr-3.5 py-2 rounded-full bg-[var(--bg-card)] border border-[var(--border-soft)] shrink-0 active:scale-95 transition-transform cursor-pointer"
+              >
+                <span className="w-6 h-6 rounded-full bg-gradient-to-br from-[#FFE5DD] to-[#DDF5EC] dark:from-[#3A3352] dark:to-[#273E3C] text-[11px] font-bold text-[#D96953] dark:text-[#E0D6FF] flex items-center justify-center">
+                  {idx + 1}
+                </span>
+                <span className="text-xs font-bold text-[var(--text-primary)] max-w-[140px] truncate">
+                  {track.title}
+                </span>
+                <span className="text-[10px] font-semibold text-[var(--text-secondary)]">
+                  {track.playCount}x
+                </span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
+
+      {/* Recommended Songs for You */}
+      <RecommendedShelf />
 
       {/* Favorites List */}
       <section className="space-y-3">

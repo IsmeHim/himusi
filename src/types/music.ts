@@ -12,6 +12,12 @@ export interface FavoriteTrackDoc extends Track {
   updatedAt?: string;
 }
 
+export interface PlayHistoryDoc extends Track {
+  _id?: string;
+  playCount: number;
+  lastPlayedAt: string;
+}
+
 export interface PlaylistDoc {
   _id: string;
   name: string;

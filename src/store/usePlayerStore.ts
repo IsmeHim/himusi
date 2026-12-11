@@ -38,6 +38,9 @@ interface PlayerState {
   cycleRepeat: () => void;
   playNext: (fromEnded?: boolean) => void;
   playPrevious: () => void;
+  reorderQueue: (fromIndex: number, toIndex: number) => void;
+  removeFromQueue: (index: number) => void;
+  clearUpcomingQueue: () => void;
   setFullPlayerOpen: (open: boolean) => void;
 }
 
@@ -228,6 +231,86 @@ export const usePlayerStore = create<PlayerState>((set, get) => ({
       currentTime: 0,
       duration: prevTrack.duration || 0,
       streamRequestId: state.streamRequestId + 1,
+    });
+  },
+
+  reorderQueue: (fromIndex, toIndex) => {
+    const state = get();
+    const { queue, currentTrack } = state;
+    if (
+      fromIndex === toIndex ||
+      fromIndex < 0 ||
+      toIndex < 0 ||
+      fromIndex >= queue.length ||
+      toIndex >= queue.length
+    ) {
+      return;
+    }
+
+    const updated = [...queue];
+    const [moved] = updated.splice(fromIndex, 1);
+    updated.splice(toIndex, 0, moved);
+
+    const nextCurrentIndex = currentTrack
+      ? updated.findIndex((t) => t.videoId === currentTrack.videoId)
+      : state.currentIndex;
+
+    set({
+      queue: updated,
+      currentIndex: nextCurrentIndex,
+    });
+  },
+
+  removeFromQueue: (index) => {
+    const state = get();
+    const { queue, currentIndex } = state;
+    if (index < 0 || index >= queue.length) return;
+
+    const updated = queue.filter((_, i) => i !== index);
+
+    // If queue is now empty
+    if (updated.length === 0) {
+      set({
+        queue: [],
+        currentTrack: null,
+        currentIndex: -1,
+        isPlaying: false,
+        isFullPlayerOpen: false,
+      });
+      return;
+    }
+
+    // If removing the currently playing track, play the next available track
+    if (index === currentIndex) {
+      const nextIndex = Math.min(index, updated.length - 1);
+      const nextTrack = updated[nextIndex];
+      set({
+        queue: updated,
+        currentTrack: nextTrack,
+        currentIndex: nextIndex,
+        isPlaying: true,
+        isLoadingStream: true,
+        error: null,
+        currentTime: 0,
+        duration: nextTrack.duration || 0,
+        streamRequestId: state.streamRequestId + 1,
+      });
+      return;
+    }
+
+    const adjustedIndex = index < currentIndex ? currentIndex - 1 : currentIndex;
+    set({
+      queue: updated,
+      currentIndex: adjustedIndex,
+    });
+  },
+
+  clearUpcomingQueue: () => {
+    const state = get();
+    if (!state.currentTrack) return;
+    set({
+      queue: [state.currentTrack],
+      currentIndex: 0,
     });
   },
 
