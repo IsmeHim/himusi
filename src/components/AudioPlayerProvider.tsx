@@ -334,7 +334,40 @@ export function AudioPlayerProvider() {
           return;
         }
 
-        // Auto mode -> Seamless YouTube IFrame Fallback
+        // Auto mode -> Tier 2: Try Direct .m4a Stream (enables iOS Lock Screen, Background Audio & EQ)
+        try {
+          const directUrl = `/api/stream/${encodeURIComponent(currentTrack.videoId)}`;
+          const probe = await fetch(directUrl, {
+            headers: { Range: "bytes=0-1" },
+          });
+          if (cancelled || latestRequestIdRef.current !== streamRequestId) return;
+
+          if (probe.ok || probe.status === 206) {
+            setPlaybackMode("piped");
+            setActiveInstance("Direct .m4a (Background Ready)");
+            audio.src = directUrl;
+            audio.load();
+            try {
+              await audio.play();
+              if (!cancelled && latestRequestIdRef.current === streamRequestId) {
+                setIsPlaying(true);
+              }
+            } catch {
+              if (!cancelled && latestRequestIdRef.current === streamRequestId) {
+                setIsPlaying(false);
+              }
+            }
+            if (!cancelled && latestRequestIdRef.current === streamRequestId) {
+              setIsLoadingStream(false);
+            }
+            return;
+          }
+        } catch {
+          // Fall through to Tier 3 (YouTube IFrame)
+        }
+
+        // Tier 3: Seamless YouTube IFrame Fallback
+        if (cancelled || latestRequestIdRef.current !== streamRequestId) return;
         try {
           audio.removeAttribute("src");
           audio.load();

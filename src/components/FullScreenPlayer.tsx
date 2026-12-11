@@ -4,9 +4,7 @@ import { useState } from "react";
 import {
   AudioLines,
   ChevronDown,
-  ChevronUp,
   CloudRain,
-  GripVertical,
   Heart,
   ListMusic,
   ListPlus,
@@ -23,20 +21,17 @@ import {
   SkipForward,
   Volume2,
   AlertCircle,
-  X,
 } from "lucide-react";
 import { usePlayerStore } from "@/store/usePlayerStore";
 import { useLibraryStore } from "@/store/useLibraryStore";
 import { useSettingsStore, type EqPreset } from "@/store/useSettingsStore";
 import { useAmbientStore } from "@/store/useAmbientStore";
 import { formatDuration } from "@/lib/piped";
-import { SoundWave } from "./SoundWave";
 import { LyricsView } from "./LyricsView";
+import { UpNextQueue } from "./UpNextQueue";
 
 export function FullScreenPlayer() {
   const [activeTab, setActiveTab] = useState<"cover" | "lyrics" | "queue">("cover");
-  const [dragIndex, setDragIndex] = useState<number | null>(null);
-  const [dragOverIndex, setDragOverIndex] = useState<number | null>(null);
 
   const isOpen = usePlayerStore((s) => s.isFullPlayerOpen);
   const setFullPlayerOpen = usePlayerStore((s) => s.setFullPlayerOpen);
@@ -209,137 +204,15 @@ export function FullScreenPlayer() {
             onSeek={seekTo}
           />
         ) : activeTab === "queue" ? (
-          <div className="flex-1 overflow-y-auto no-scrollbar space-y-2 py-2">
-            <div className="flex items-center justify-between mb-3 px-1">
-              <h3 className="text-sm font-bold text-[var(--text-secondary)]">
-                Up Next ({queue.length})
-              </h3>
-              {queue.length > 1 && (
-                <button
-                  type="button"
-                  onClick={clearUpcomingQueue}
-                  className="text-[11px] font-semibold text-[var(--text-secondary)] hover:text-[#D95B66] active:scale-95 transition-all cursor-pointer"
-                >
-                  ล้างคิวถัดไป
-                </button>
-              )}
-            </div>
-            {queue.map((item, idx) => {
-              const active = item.videoId === currentTrack.videoId;
-              const isDragging = dragIndex === idx;
-              const isDragOver = dragOverIndex === idx && dragIndex !== idx;
-
-              return (
-                <div
-                  key={`${item.videoId}-${idx}`}
-                  draggable
-                  onDragStart={(e) => {
-                    setDragIndex(idx);
-                    e.dataTransfer.effectAllowed = "move";
-                  }}
-                  onDragOver={(e) => {
-                    e.preventDefault();
-                    e.dataTransfer.dropEffect = "move";
-                    if (dragOverIndex !== idx) setDragOverIndex(idx);
-                  }}
-                  onDragLeave={() => {
-                    if (dragOverIndex === idx) setDragOverIndex(null);
-                  }}
-                  onDrop={(e) => {
-                    e.preventDefault();
-                    if (dragIndex !== null && dragIndex !== idx) {
-                      reorderQueue(dragIndex, idx);
-                    }
-                    setDragIndex(null);
-                    setDragOverIndex(null);
-                  }}
-                  onDragEnd={() => {
-                    setDragIndex(null);
-                    setDragOverIndex(null);
-                  }}
-                  className={`flex items-center gap-2 p-2 rounded-3xl border transition-all ${
-                    isDragging
-                      ? "opacity-45 scale-[0.98]"
-                      : isDragOver
-                      ? "ring-2 ring-[#FF947E] dark:ring-[#C9BDF4] bg-[#FFF6F2] dark:bg-[#383152]"
-                      : active
-                      ? "bg-[#FFF1EB] dark:bg-[#312B44] border-[#FFB5A7] dark:border-[#C9BDF4]"
-                      : "bg-[var(--bg-card)] border-[var(--border-soft)]"
-                  }`}
-                >
-                  {/* Drag Handle */}
-                  <div
-                    title="ลากเพื่อสลับลำดับ"
-                    className="pl-1 text-[var(--text-secondary)]/60 hover:text-[var(--text-primary)] cursor-grab active:cursor-grabbing shrink-0"
-                  >
-                    <GripVertical className="w-4 h-4" />
-                  </div>
-
-                  {/* Track Info (tap to play) */}
-                  <button
-                    type="button"
-                    onClick={() => playTrack(item, queue)}
-                    className="flex items-center gap-2.5 flex-1 min-w-0 text-left active:scale-[0.98] transition-transform cursor-pointer"
-                  >
-                    {/* eslint-disable-next-line @next/next/no-img-element */}
-                    <img
-                      src={item.thumbnail}
-                      alt={item.title}
-                      className="w-10 h-10 rounded-2xl object-cover shrink-0"
-                    />
-                    <div className="flex-1 min-w-0">
-                      <p className="text-xs sm:text-sm font-semibold truncate text-[var(--text-primary)]">
-                        {item.title}
-                      </p>
-                      <p className="text-[11px] truncate text-[var(--text-secondary)]">
-                        {item.author}
-                      </p>
-                    </div>
-                  </button>
-
-                  {active && (
-                    <SoundWave
-                      playing={isPlaying}
-                      className="text-[#FF947E] dark:text-[#C9BDF4] shrink-0"
-                    />
-                  )}
-
-                  {/* Touch-friendly Up/Down + Remove Controls */}
-                  <div className="flex items-center gap-0.5 shrink-0">
-                    <button
-                      type="button"
-                      disabled={idx === 0}
-                      onClick={() => reorderQueue(idx, idx - 1)}
-                      aria-label="เลื่อนขึ้น"
-                      className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] disabled:opacity-25 active:scale-90 transition-all cursor-pointer"
-                    >
-                      <ChevronUp className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      disabled={idx === queue.length - 1}
-                      onClick={() => reorderQueue(idx, idx + 1)}
-                      aria-label="เลื่อนลง"
-                      className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] disabled:opacity-25 active:scale-90 transition-all cursor-pointer"
-                    >
-                      <ChevronDown className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      type="button"
-                      onClick={() => removeFromQueue(idx)}
-                      aria-label="เอาออกจากคิว"
-                      className="w-7 h-7 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[#FFE6E6] dark:hover:bg-[#492C33] hover:text-[#D95B66] active:scale-90 transition-all cursor-pointer"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                  </div>
-                </div>
-              );
-            })}
-            <p className="text-[10px] text-center text-[var(--text-secondary)]/60 pt-2">
-              ลากไอคอนจุดด้านซ้ายเพื่อสลับลำดับ หรือใช้ปุ่มขึ้น/ลงบนมือถือ
-            </p>
-          </div>
+          <UpNextQueue
+            queue={queue}
+            currentTrack={currentTrack}
+            isPlaying={isPlaying}
+            onPlayTrack={playTrack}
+            onReorder={reorderQueue}
+            onRemove={removeFromQueue}
+            onClearUpcoming={clearUpcomingQueue}
+          />
         ) : (
           <div className="flex-1 flex flex-col justify-center items-center my-2">
             {/* Spinning Vinyl Disc + Cover */}
