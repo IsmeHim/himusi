@@ -51,16 +51,111 @@ type FeedCategory =
   | "vlog"
   | "live";
 
-const CATEGORIES: { id: FeedCategory; label: string; query?: string }[] = [
-  { id: "trending", label: "มาแรง" },
+const CATEGORIES: { id: FeedCategory; label: string; queries?: string[] }[] = [
+  {
+    id: "trending",
+    label: "มาแรง",
+    queries: [
+      "คลิปมาแรง ไทย วันนี้",
+      "ยอดนิยม ไทย ล่าสุด",
+      "วาไรตี้ ไทย ล่าสุด",
+      "ข่าวเด่น วันนี้ ไทย",
+    ],
+  },
   { id: "for_you", label: "แนะนำ" },
   { id: "subscriptions", label: "ช่องที่ติดตาม" },
-  { id: "sports", label: "กีฬา", query: "ไฮไลท์ฟุตบอล กีฬา ล่าสุด" },
-  { id: "gaming", label: "เกม", query: "แคสเกม ไทย ล่าสุด" },
-  { id: "podcast", label: "เล่าเรื่อง / พอดแคสต์", query: "เรื่องเล่า พอดแคสต์ ไทย" },
-  { id: "vlog", label: "อาหาร / เที่ยว", query: "พาเที่ยว พากิน vlog ไทย" },
-  { id: "live", label: "ไลฟ์สด", query: "LIVE สด ไทย" },
+  {
+    id: "sports",
+    label: "กีฬา",
+    queries: [
+      "Monomax ไฮไลท์ฟุตบอล ล่าสุด",
+      "ไฮไลท์พรีเมียร์ลีก ล่าสุด",
+      "ไฮไลท์บอลเมื่อคืน ล่าสุด",
+      "ฟุตบอลวันนี้ ไฮไลท์",
+      "มวยไทย ONE ล่าสุด",
+    ],
+  },
+  {
+    id: "gaming",
+    label: "เกม",
+    queries: [
+      "แคสเกม ไทย ล่าสุด",
+      "เกมใหม่ ไทย วันนี้",
+      "GTA ไทย ล่าสุด",
+      "Valorant ROV ไทย ล่าสุด",
+    ],
+  },
+  {
+    id: "podcast",
+    label: "เล่าเรื่อง / พอดแคสต์",
+    queries: [
+      "เรื่องเล่า หลอน ล่าสุด",
+      "พอดแคสต์ ไทย ล่าสุด",
+      "The Ghost Radio ล่าสุด",
+      "ทอล์กโชว์ สัมภาษณ์ ไทย ล่าสุด",
+    ],
+  },
+  {
+    id: "vlog",
+    label: "อาหาร / เที่ยว",
+    queries: [
+      "พากิน ร้านเด็ด ล่าสุด",
+      "พาเที่ยว ไทย vlog ล่าสุด",
+      "รีวิวอาหาร สตรีทฟู้ด ล่าสุด",
+      "เที่ยวต่างประเทศ vlog ไทย ล่าสุด",
+    ],
+  },
+  {
+    id: "live",
+    label: "ไลฟ์สด",
+    queries: [
+      "LIVE สด ไทย วันนี้",
+      "ถ่ายทอดสด กีฬา เกม ไทย",
+      "สตรีมสด ไทย ตอนนี้",
+    ],
+  },
 ];
+
+function rankFreshVideos(
+  tracks: Track[],
+  watchedSet: Set<string>,
+  seed: number
+): Track[] {
+  const now = Date.now();
+  const seen = new Set<string>();
+  const unique: Track[] = [];
+  for (const t of tracks) {
+    if (!t.videoId || seen.has(t.videoId)) continue;
+    seen.add(t.videoId);
+    unique.push(t);
+  }
+
+  return unique.sort((a, b) => {
+    const aWatched = watchedSet.has(a.videoId) ? 1 : 0;
+    const bWatched = watchedSet.has(b.videoId) ? 1 : 0;
+    if (aWatched !== bWatched) return aWatched - bWatched;
+
+    const aTime = a.uploaded ?? 0;
+    const bTime = b.uploaded ?? 0;
+
+    // Strongly prioritize videos uploaded within the last 7 days by exact recency
+    const aRecent = aTime > now - 7 * 86_400_000;
+    const bRecent = bTime > now - 7 * 86_400_000;
+    if (aRecent && bRecent && aTime !== bTime) {
+      return bTime - aTime;
+    }
+    if (aRecent !== bRecent) return aRecent ? -1 : 1;
+
+    if (aTime !== bTime && (aTime > 0 || bTime > 0)) {
+      return bTime - aTime;
+    }
+
+    // Deterministic rotation tie-breaker so each refresh shifts order naturally
+    const aHash = (a.videoId.charCodeAt(0) + seed * 17) % 29;
+    const bHash = (b.videoId.charCodeAt(0) + seed * 17) % 29;
+    return bHash - aHash;
+  });
+}
 
 function parseTakeoutCsv(csvText: string): { channelId: string; name: string }[] {
   const lines = csvText.split(/\r?\n/).filter((l) => l.trim());
@@ -101,6 +196,9 @@ export default function WatchHubPage() {
   const [feedNextPage, setFeedNextPage] = useState<string | null>(null);
   const [activeFeedQuery, setActiveFeedQuery] = useState<string>("");
   const [discoveryCursor, setDiscoveryCursor] = useState<number>(0);
+  const [refreshTick, setRefreshTick] = useState<number>(() =>
+    Math.floor(Math.random() * 10)
+  );
   const [loadingFeed, setLoadingFeed] = useState(true);
   const [loadingMoreFeed, setLoadingMoreFeed] = useState(false);
 
@@ -109,6 +207,7 @@ export default function WatchHubPage() {
   const [showSuggestions, setShowSuggestions] = useState(false);
   const searchHistory = useSettingsStore((s) => s.searchHistory);
   const addSearchHistory = useSettingsStore((s) => s.addSearchHistory);
+  const watchedVideoIds = useSettingsStore((s) => s.watchedVideoIds);
   const [channelResults, setChannelResults] = useState<ChannelSummary[]>([]);
   const [videoSearchResults, setVideoSearchResults] = useState<Track[] | null>(null);
   const [videoSearchNextPage, setVideoSearchNextPage] = useState<string | null>(null);
@@ -138,12 +237,28 @@ export default function WatchHubPage() {
     setLoadingFeed(true);
     setFeedNextPage(null);
     setActiveFeedQuery("");
-    setDiscoveryCursor(0);
+    setDiscoveryCursor(refreshTick);
+    const watchedSet = new Set(useSettingsStore.getState().watchedVideoIds);
+
     try {
       if (category === "trending") {
-        const trending = await fetchTrendingVideos("TH");
-        setFeed(trending);
-        setActiveFeedQuery(ENDLESS_DISCOVERY_QUERIES[0]);
+        const trendQueries = CATEGORIES[0].queries || [];
+        const q = trendQueries[refreshTick % trendQueries.length] || "คลิปมาแรง ไทย วันนี้";
+        const [trendingRes, freshSearchRes] = await Promise.allSettled([
+          fetchTrendingVideos("TH"),
+          searchPiped(q, "videos"),
+        ]);
+
+        const combined: Track[] = [];
+        if (freshSearchRes.status === "fulfilled") {
+          combined.push(...freshSearchRes.value.tracks);
+          setFeedNextPage(freshSearchRes.value.nextpage);
+          setActiveFeedQuery(q);
+        }
+        if (trendingRes.status === "fulfilled") {
+          combined.push(...trendingRes.value);
+        }
+        setFeed(rankFreshVideos(combined, watchedSet, refreshTick));
         return;
       }
 
@@ -162,62 +277,71 @@ export default function WatchHubPage() {
         );
 
         const merged: Track[] = [];
-        const seen = new Set<string>();
         for (const r of settled) {
-          if (r.status !== "fulfilled") continue;
-          for (const t of r.value) {
-            if (seen.has(t.videoId)) continue;
-            seen.add(t.videoId);
-            merged.push(t);
-          }
+          if (r.status === "fulfilled") merged.push(...r.value);
         }
-        merged.sort((a, b) => (b.uploaded ?? 0) - (a.uploaded ?? 0));
-        setFeed(merged);
+        setFeed(rankFreshVideos(merged, watchedSet, refreshTick));
         return;
       }
 
       if (category === "for_you") {
-        const jobs: Promise<Track[]>[] = [fetchTrendingVideos("TH")];
+        const freshQ =
+          ENDLESS_DISCOVERY_QUERIES[
+            refreshTick % ENDLESS_DISCOVERY_QUERIES.length
+          ];
+        const jobs: Promise<Track[]>[] = [
+          fetchTrendingVideos("TH"),
+          searchPiped(freshQ, "videos").then((r) => {
+            setFeedNextPage(r.nextpage);
+            setActiveFeedQuery(freshQ);
+            return r.tracks;
+          }),
+        ];
         if (subs.length > 0) {
-          const picked = subs.slice(0, 4);
-          for (const ch of picked) {
+          for (const ch of subs.slice(0, 4)) {
             jobs.push(fetchPipedChannelVideos(ch.channelId, ch.name));
           }
-        } else {
-          jobs.push(
-            searchPiped("คลิปแนะนำ ยอดนิยม ไทย", "videos").then((r) => r.tracks)
-          );
         }
 
         const settled = await Promise.allSettled(jobs);
         const merged: Track[] = [];
-        const seen = new Set<string>();
         for (const r of settled) {
-          if (r.status !== "fulfilled") continue;
-          for (const t of r.value) {
-            if (seen.has(t.videoId)) continue;
-            seen.add(t.videoId);
-            merged.push(t);
-          }
+          if (r.status === "fulfilled") merged.push(...r.value);
         }
-        setFeed(merged);
-        setActiveFeedQuery(ENDLESS_DISCOVERY_QUERIES[1]);
+        setFeed(rankFreshVideos(merged, watchedSet, refreshTick));
         return;
       }
 
       const catDef = CATEGORIES.find((c) => c.id === category);
-      if (catDef?.query) {
-        const res = await searchPiped(catDef.query, "videos");
-        setFeed(res.tracks);
-        setFeedNextPage(res.nextpage);
-        setActiveFeedQuery(catDef.query);
+      const qList = catDef?.queries || [];
+      if (qList.length > 0) {
+        // Run 2 rotated queries in parallel so newly uploaded videos (e.g. Monomax highlights) always appear!
+        const q1 = qList[refreshTick % qList.length];
+        const q2 = qList[(refreshTick + 1) % qList.length];
+        const queriesToRun = q1 === q2 ? [q1] : [q1, q2];
+
+        const settled = await Promise.allSettled(
+          queriesToRun.map((q) => searchPiped(q, "videos"))
+        );
+
+        const combined: Track[] = [];
+        if (settled[0]?.status === "fulfilled") {
+          combined.push(...settled[0].value.tracks);
+          setFeedNextPage(settled[0].value.nextpage);
+          setActiveFeedQuery(q1);
+        }
+        if (settled[1]?.status === "fulfilled") {
+          combined.push(...settled[1].value.tracks);
+        }
+
+        setFeed(rankFreshVideos(combined, watchedSet, refreshTick));
       }
     } catch {
       setFeed([]);
     } finally {
       setLoadingFeed(false);
     }
-  }, [category, subs, selectedChannelId]);
+  }, [category, subs, selectedChannelId, refreshTick]);
 
   useEffect(() => {
     void loadFeed();
@@ -770,14 +894,14 @@ export default function WatchHubPage() {
           ) : (
             <button
               type="button"
-              onClick={() => void loadFeed()}
+              onClick={() => setRefreshTick((t) => t + 1)}
               disabled={loadingFeed}
-              className="inline-flex items-center gap-1 text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] cursor-pointer"
+              className="inline-flex items-center gap-1 text-xs font-bold text-[var(--text-secondary)] hover:text-[var(--text-primary)] active:scale-95 transition-transform cursor-pointer"
             >
               <RefreshCw
                 className={`w-3.5 h-3.5 ${loadingFeed ? "animate-spin" : ""}`}
               />
-              <span>รีเฟรช</span>
+              <span>รีเฟรชคลิปใหม่</span>
             </button>
           )}
         </div>
@@ -814,13 +938,19 @@ export default function WatchHubPage() {
                 video.uploadedDate
               );
               const viewsText = formatViewsThai(video.views);
+              const isWatched = watchedVideoIds.includes(video.videoId);
+              const isNew24h =
+                Boolean(video.uploaded) &&
+                Date.now() - (video.uploaded || 0) < 24 * 3_600_000;
 
               return (
                 <button
                   key={video.videoId}
                   type="button"
                   onClick={() => openVideoPage(video)}
-                  className="group rounded-3xl bg-[var(--bg-card)] border border-[var(--border-soft)] overflow-hidden text-left hover:border-[#FFB5A7]/60 dark:hover:border-[#C9BDF4]/50 active:scale-[0.98] transition-all cursor-pointer"
+                  className={`group rounded-3xl bg-[var(--bg-card)] border border-[var(--border-soft)] overflow-hidden text-left hover:border-[#FFB5A7]/60 dark:hover:border-[#C9BDF4]/50 active:scale-[0.98] transition-all cursor-pointer ${
+                    isWatched ? "opacity-75" : ""
+                  }`}
                 >
                   <div className="relative aspect-video bg-[var(--bg-elevated)] overflow-hidden">
                     {/* eslint-disable-next-line @next/next/no-img-element */}
@@ -835,6 +965,16 @@ export default function WatchHubPage() {
                         <Play className="w-5 h-5 fill-current translate-x-[1px]" />
                       </span>
                     </span>
+                    {isNew24h && !isWatched && (
+                      <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-gradient-to-r from-[#FF947E] to-[#F5A9C1] text-white text-[10px] font-bold shadow-xs">
+                        ใหม่
+                      </span>
+                    )}
+                    {isWatched && (
+                      <span className="absolute top-2 left-2 px-2 py-0.5 rounded-full bg-black/70 text-white/90 text-[10px] font-bold">
+                        ดูแล้ว
+                      </span>
+                    )}
                     {video.duration > 0 ? (
                       <span className="absolute bottom-2 right-2 px-2 py-0.5 rounded-full bg-black/75 text-white text-[10px] font-bold tabular-nums">
                         {formatDuration(video.duration)}

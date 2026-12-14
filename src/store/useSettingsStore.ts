@@ -14,6 +14,7 @@ interface SettingsState {
   defaultSearchFilter: "music_songs" | "videos";
   eqPreset: EqPreset;
   searchHistory: string[];
+  watchedVideoIds: string[];
 
   // Live Sleep Timer State (ephemeral)
   sleepEndTime: number | null; // timestamp ms
@@ -30,6 +31,7 @@ interface SettingsState {
   addSearchHistory: (term: string) => void;
   removeSearchHistory: (term: string) => void;
   clearSearchHistory: () => void;
+  markVideoWatched: (videoId: string) => void;
   resetSettings: () => void;
 
   // Sleep Timer actions
@@ -49,6 +51,7 @@ export const useSettingsStore = create<SettingsState>()(
       defaultSearchFilter: "music_songs",
       eqPreset: "normal",
       searchHistory: [],
+      watchedVideoIds: [],
 
       sleepEndTime: null,
       sleepAfterTrack: false,
@@ -81,6 +84,17 @@ export const useSettingsStore = create<SettingsState>()(
         })),
 
       clearSearchHistory: () => set({ searchHistory: [] }),
+
+      markVideoWatched: (videoId) => {
+        const clean = videoId.trim();
+        if (!clean) return;
+        set((state) => ({
+          watchedVideoIds: [
+            clean,
+            ...state.watchedVideoIds.filter((id) => id !== clean),
+          ].slice(0, 200),
+        }));
+      },
 
       resetSettings: () =>
         set({
@@ -126,6 +140,7 @@ export const useSettingsStore = create<SettingsState>()(
         defaultSearchFilter: state.defaultSearchFilter,
         eqPreset: state.eqPreset,
         searchHistory: state.searchHistory,
+        watchedVideoIds: state.watchedVideoIds,
       }),
     }
   )

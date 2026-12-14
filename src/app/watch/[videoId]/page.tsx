@@ -22,6 +22,7 @@ import {
 } from "@/lib/piped";
 import type { Track } from "@/types/music";
 import { usePlayerStore } from "@/store/usePlayerStore";
+import { useSettingsStore } from "@/store/useSettingsStore";
 
 function WatchPageContent() {
   const params = useParams<{ videoId: string }>();
@@ -38,6 +39,7 @@ function WatchPageContent() {
   const playTrack = usePlayerStore((s) => s.playTrack);
   const setMediaMode = usePlayerStore((s) => s.setMediaMode);
   const setFullPlayerOpen = usePlayerStore((s) => s.setFullPlayerOpen);
+  const markVideoWatched = useSettingsStore((s) => s.markVideoWatched);
 
   const [captionsOn, setCaptionsOn] = useState(false);
   const [related, setRelated] = useState<Track[]>([]);
@@ -45,8 +47,11 @@ function WatchPageContent() {
   const [subscribed, setSubscribed] = useState(false);
   const [subBusy, setSubBusy] = useState(false);
 
-  // Pause Music Player automatically so video audio & music never overlap
+  // Record this video as watched & pause Music Player automatically
   useEffect(() => {
+    if (videoId) {
+      markVideoWatched(videoId);
+    }
     if (isMusicPlaying) {
       toggleMusicPlay();
     }
