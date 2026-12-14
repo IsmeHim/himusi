@@ -181,6 +181,7 @@ export function AudioPlayerProvider() {
   const queueLength = usePlayerStore((s) => s.queue.length);
   const streamRequestId = usePlayerStore((s) => s.streamRequestId);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
+  const isLoadingStream = usePlayerStore((s) => s.isLoadingStream);
   const playbackMode = usePlayerStore((s) => s.playbackMode);
   const mediaMode = usePlayerStore((s) => s.mediaMode);
   const isFullPlayerOpen = usePlayerStore((s) => s.isFullPlayerOpen);
@@ -213,6 +214,7 @@ export function AudioPlayerProvider() {
   const autoFillLockRef = useRef<boolean>(false);
   const lastAutoFillAtRef = useRef<number>(0);
   const sessionPlayedIdsRef = useRef<Set<string>>(new Set());
+  const localStreamBlockedRef = useRef<boolean>(false);
 
   const fetchFavorites = useLibraryStore((s) => s.fetchFavorites);
   const fetchPlaylists = useLibraryStore((s) => s.fetchPlaylists);
@@ -415,6 +417,29 @@ export function AudioPlayerProvider() {
       window.removeEventListener("musi-video-fullscreen", onRequestFullscreen);
   }, []);
 
+  // Safety timeout: never let the loading spinner hang forever on iOS Safari if autoplay is blocked
+  useEffect(() => {
+    if (!isLoadingStream) return;
+    const timer = setTimeout(() => {
+      const state = usePlayerStore.getState();
+      if (state.isLoadingStream) {
+        setIsLoadingStream(false);
+        // If YouTube iframe hasn't actually started playing yet, show the Play button so 1 tap starts it
+        if (state.playbackMode === "youtube" && ytPlayerRef.current && ytReadyRef.current) {
+          try {
+            const ytState = ytPlayerRef.current.getPlayerState?.();
+            if (ytState !== 1) {
+              setIsPlaying(false);
+            }
+          } catch {
+            setIsPlaying(false);
+          }
+        }
+      }
+    }, 4500);
+    return () => clearTimeout(timer);
+  }, [isLoadingStream, streamRequestId, setIsLoadingStream, setIsPlaying]);
+
   // Keep Silent Audio Anchor synced with YouTube IFrame mode so iOS Lock Screen
   // & Control Center always stay bound to our Media Session handlers
   useEffect(() => {
@@ -573,8 +598,32 @@ export function AudioPlayerProvider() {
         return;
       }
 
-      // Fast path on Auto: Immediately start native HTML5 <audio> via /api/stream/{videoId}
-      // so iOS Safari locks into native Background Audio & Lock Screen INSIDE the user gesture!
+      // Fast path on Auto:
+      // If /api/stream already failed once in this session (e.g. Vercel datacenter IP blocked),
+      // go straight to YouTube Player immediately inside the user's tap gesture so iOS Safari never blocks autoplay!
+      if (pref === "auto" && localStreamBlockedRef.current) {
+        try {
+          audio.removeAttribute("src");
+          audio.load();
+          setPlaybackMode("youtube");
+          setActiveInstance("YouTube Player");
+          await ensureYouTubePlayer(currentTrack.videoId);
+          if (!cancelled && latestRequestIdRef.current === streamRequestId) {
+            setIsLoadingStream(false);
+          }
+        } catch (ytErr) {
+          if (cancelled || latestRequestIdRef.current !== streamRequestId) return;
+          setError(
+            ytErr instanceof Error
+              ? ytErr.message
+              : "ไม่สามารถเชื่อมต่อ YouTube Player ได้"
+          );
+          setIsPlaying(false);
+          setIsLoadingStream(false);
+        }
+        return;
+      }
+
       if (pref === "auto") {
         const directUrl = `/api/stream/${encodeURIComponent(currentTrack.videoId)}`;
         setPlaybackMode("piped");
@@ -1075,6 +1124,7 @@ export function AudioPlayerProvider() {
           };
 
           if (wasLocalStream) {
+            localStreamBlockedRef.current = true;
             // Try client-side Piped .m4a before falling back to YouTube IFrame
             getAudioStreamUrl(track.videoId)
               .then((resolved) => {
@@ -1152,7 +1202,7 @@ export function AudioPlayerProvider() {
         className={
           videoStageRect
             ? "shadow-xl bg-black"
-            : "fixed -bottom-[9999px] -right-[9999px] w-[200px] h-[200px] opacity-0 pointer-events-none overflow-hidden"
+            : "fixed bottom-0 right-0 w-[2px] h-[2px] opacity-[0.01] pointer-events-none overflow-hidden z-0"
         }
       />
     </>
