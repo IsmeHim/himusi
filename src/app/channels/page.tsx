@@ -31,6 +31,8 @@ import {
   type ChannelSummary,
 } from "@/lib/piped";
 import type { Track } from "@/types/music";
+import { SearchSuggestions } from "@/components/SearchSuggestions";
+import { useSettingsStore } from "@/store/useSettingsStore";
 
 interface SubscribedChannel {
   _id?: string;
@@ -104,6 +106,9 @@ export default function WatchHubPage() {
 
   const [searchMode, setSearchMode] = useState<"videos" | "channels">("videos");
   const [query, setQuery] = useState("");
+  const [showSuggestions, setShowSuggestions] = useState(false);
+  const searchHistory = useSettingsStore((s) => s.searchHistory);
+  const addSearchHistory = useSettingsStore((s) => s.addSearchHistory);
   const [channelResults, setChannelResults] = useState<ChannelSummary[]>([]);
   const [videoSearchResults, setVideoSearchResults] = useState<Track[] | null>(null);
   const [videoSearchNextPage, setVideoSearchNextPage] = useState<string | null>(null);
@@ -296,10 +301,11 @@ export default function WatchHubPage() {
     return () => observer.disconnect();
   }, [loadMoreFeed, loadingFeed]);
 
-  const handleSearch = async (e: React.FormEvent) => {
-    e.preventDefault();
-    const trimmed = query.trim();
+  const executeWatchSearch = async (term: string) => {
+    const trimmed = term.trim();
     if (!trimmed) return;
+    setShowSuggestions(false);
+    addSearchHistory(trimmed);
     setSearching(true);
     try {
       if (searchMode === "channels") {
@@ -318,6 +324,11 @@ export default function WatchHubPage() {
     } finally {
       setSearching(false);
     }
+  };
+
+  const handleSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    await executeWatchSearch(query);
   };
 
   const handleClearSearch = () => {
@@ -452,7 +463,12 @@ export default function WatchHubPage() {
           <input
             type="text"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onFocus={() => setShowSuggestions(true)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setShowSuggestions(true);
+            }}
+            autoComplete="off"
             placeholder={
               searchMode === "videos"
                 ? "ค้นหาคลิปวิดีโอ หรือไลฟ์สด..."
@@ -480,6 +496,21 @@ export default function WatchHubPage() {
               {searching ? <Loader2 className="w-3.5 h-3.5 animate-spin" /> : "ค้นหา"}
             </button>
           </div>
+
+          <SearchSuggestions
+            query={query}
+            open={showSuggestions}
+            history={searchHistory}
+            onSelect={(term) => {
+              setQuery(term);
+              void executeWatchSearch(term);
+            }}
+            onFill={(term) => {
+              setQuery(term);
+              setShowSuggestions(true);
+            }}
+            onClose={() => setShowSuggestions(false)}
+          />
         </div>
 
         <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--bg-card)] border border-[var(--border-soft)]">

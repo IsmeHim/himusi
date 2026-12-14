@@ -14,6 +14,7 @@ import {
 import { searchPiped, type SearchFilter } from "@/lib/piped";
 import type { Track } from "@/types/music";
 import { TrackCard } from "@/components/TrackCard";
+import { SearchSuggestions } from "@/components/SearchSuggestions";
 import { useSettingsStore } from "@/store/useSettingsStore";
 
 export default function SearchPage() {
@@ -24,6 +25,7 @@ export default function SearchPage() {
   const clearSearchHistory = useSettingsStore((s) => s.clearSearchHistory);
 
   const [query, setQuery] = useState("");
+  const [showSuggestions, setShowSuggestions] = useState(false);
   const [filter, setFilter] = useState<SearchFilter>(defaultSearchFilter);
   const [results, setResults] = useState<Track[]>([]);
   const [nextpage, setNextpage] = useState<string | null>(null);
@@ -106,6 +108,7 @@ export default function SearchPage() {
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    setShowSuggestions(false);
     void runSearch(query, filter);
   };
 
@@ -142,9 +145,14 @@ export default function SearchPage() {
           <input
             type="text"
             value={query}
-            onChange={(e) => setQuery(e.target.value)}
+            onFocus={() => setShowSuggestions(true)}
+            onChange={(e) => {
+              setQuery(e.target.value);
+              setShowSuggestions(true);
+            }}
             placeholder="พิมพ์ชื่อเพลง หรือชื่อศิลปิน..."
             enterKeyHint="search"
+            autoComplete="off"
             className="w-full rounded-full bg-[var(--bg-card)] border border-[var(--border-soft)] pl-12 pr-24 py-3.5 text-sm sm:text-base text-[var(--text-primary)] placeholder:text-[var(--text-secondary)] shadow-xs outline-none focus:border-[#FFB5A7] dark:focus:border-[#C9BDF4] focus:ring-4 focus:ring-[#FFB5A7]/20 dark:focus:ring-[#C9BDF4]/20 transition-all"
           />
 
@@ -167,6 +175,22 @@ export default function SearchPage() {
               {loading ? <Loader2 className="w-4 h-4 animate-spin" /> : "ค้นหา"}
             </button>
           </div>
+
+          <SearchSuggestions
+            query={query}
+            open={showSuggestions}
+            history={searchHistory}
+            onSelect={(term) => {
+              setQuery(term);
+              setShowSuggestions(false);
+              void runSearch(term, filter);
+            }}
+            onFill={(term) => {
+              setQuery(term);
+              setShowSuggestions(true);
+            }}
+            onClose={() => setShowSuggestions(false)}
+          />
         </div>
 
         {/* Filter Pills (music_songs / videos) */}
