@@ -440,11 +440,11 @@ export function AudioPlayerProvider() {
     return () => clearTimeout(timer);
   }, [isLoadingStream, streamRequestId, setIsLoadingStream, setIsPlaying]);
 
-  // Keep Silent Audio Anchor synced with YouTube IFrame mode so iOS Lock Screen
-  // & Control Center always stay bound to our Media Session handlers
+  // Keep Silent Audio Anchor ONLY on non-iOS desktop browsers (on iOS Safari, playing a parent <audio>
+  // steals iOS's single hardware audio session away from the YouTube <iframe> and freezes playback at 0:00!)
   useEffect(() => {
     const anchor = silentAnchorRef.current;
-    if (!anchor) return;
+    if (!anchor || isIosDevice()) return;
 
     if (playbackMode === "youtube" && isPlaying) {
       if (!anchor.src) {
@@ -881,7 +881,7 @@ export function AudioPlayerProvider() {
       try {
         if (isPlaying) {
           yt.playVideo();
-          anchor?.play().catch(() => {});
+          if (!isIosDevice()) anchor?.play().catch(() => {});
         } else {
           yt.pauseVideo();
           anchor?.pause();
@@ -989,7 +989,7 @@ export function AudioPlayerProvider() {
     safeSetHandler("play", () => {
       const mode = usePlayerStore.getState().playbackMode;
       if (mode === "youtube" && ytPlayerRef.current && ytReadyRef.current) {
-        silentAnchorRef.current?.play().catch(() => {});
+        if (!isIosDevice()) silentAnchorRef.current?.play().catch(() => {});
         ytPlayerRef.current.playVideo();
         setIsPlaying(true);
       } else {
@@ -1202,7 +1202,7 @@ export function AudioPlayerProvider() {
         className={
           videoStageRect
             ? "shadow-xl bg-black"
-            : "fixed bottom-0 right-0 w-[2px] h-[2px] opacity-[0.01] pointer-events-none overflow-hidden z-0"
+            : "fixed bottom-0 right-0 w-[200px] h-[200px] opacity-[0.01] pointer-events-none overflow-hidden -z-10"
         }
       />
     </>
