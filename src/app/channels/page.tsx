@@ -78,6 +78,17 @@ function parseTakeoutCsv(csvText: string): { channelId: string; name: string }[]
   return results;
 }
 
+const ENDLESS_DISCOVERY_QUERIES = [
+  "คลิปมาแรง ไทย ล่าสุด",
+  "วาไรตี้ ตลก ไทย ล่าสุด",
+  "รีวิว ไอที มือถือ ล่าสุด",
+  "แคสเกม สนุกๆ ไทย",
+  "พากิน พาเที่ยว ไทย",
+  "เรื่องเล่า หลอน พอดแคสต์",
+  "ไฮไลท์ฟุตบอล พรีเมียร์ลีก ล่าสุด",
+  "สรุปข่าว วันนี้ ไทย",
+];
+
 export default function WatchHubPage() {
   const router = useRouter();
 
@@ -85,15 +96,22 @@ export default function WatchHubPage() {
   const [category, setCategory] = useState<FeedCategory>("trending");
   const [selectedChannelId, setSelectedChannelId] = useState<string>("all");
   const [feed, setFeed] = useState<Track[]>([]);
+  const [feedNextPage, setFeedNextPage] = useState<string | null>(null);
+  const [activeFeedQuery, setActiveFeedQuery] = useState<string>("");
+  const [discoveryCursor, setDiscoveryCursor] = useState<number>(0);
   const [loadingFeed, setLoadingFeed] = useState(true);
+  const [loadingMoreFeed, setLoadingMoreFeed] = useState(false);
 
   const [searchMode, setSearchMode] = useState<"videos" | "channels">("videos");
   const [query, setQuery] = useState("");
   const [channelResults, setChannelResults] = useState<ChannelSummary[]>([]);
   const [videoSearchResults, setVideoSearchResults] = useState<Track[] | null>(null);
+  const [videoSearchNextPage, setVideoSearchNextPage] = useState<string | null>(null);
   const [searching, setSearching] = useState(false);
   const [statusMsg, setStatusMsg] = useState<string | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
+  const loadMoreSentinelRef = useRef<HTMLDivElement | null>(null);
+  const loadMoreLockRef = useRef<boolean>(false);
 
   const loadSubscriptions = useCallback(async () => {
     try {
@@ -113,10 +131,14 @@ export default function WatchHubPage() {
 
   const loadFeed = useCallback(async () => {
     setLoadingFeed(true);
+    setFeedNextPage(null);
+    setActiveFeedQuery("");
+    setDiscoveryCursor(0);
     try {
       if (category === "trending") {
         const trending = await fetchTrendingVideos("TH");
-        setFeed(trending.slice(0, 20));
+        setFeed(trending);
+        setActiveFeedQuery(ENDLESS_DISCOVERY_QUERIES[0]);
         return;
       }
 
@@ -127,7 +149,7 @@ export default function WatchHubPage() {
         }
         const targets =
           selectedChannelId === "all"
-            ? subs.slice(0, 6)
+            ? subs.slice(0, 8)
             : subs.filter((s) => s.channelId === selectedChannelId);
 
         const settled = await Promise.allSettled(
@@ -138,21 +160,21 @@ export default function WatchHubPage() {
         const seen = new Set<string>();
         for (const r of settled) {
           if (r.status !== "fulfilled") continue;
-          for (const t of r.value.slice(0, selectedChannelId === "all" ? 5 : 20)) {
+          for (const t of r.value) {
             if (seen.has(t.videoId)) continue;
             seen.add(t.videoId);
             merged.push(t);
           }
         }
+        merged.sort((a, b) => (b.uploaded ?? 0) - (a.uploaded ?? 0));
         setFeed(merged);
         return;
       }
 
       if (category === "for_you") {
-        // Blend subscribed channel videos + Thai trending & popular videos
         const jobs: Promise<Track[]>[] = [fetchTrendingVideos("TH")];
         if (subs.length > 0) {
-          const picked = subs.slice(0, 3);
+          const picked = subs.slice(0, 4);
           for (const ch of picked) {
             jobs.push(fetchPipedChannelVideos(ch.channelId, ch.name));
           }
@@ -167,20 +189,23 @@ export default function WatchHubPage() {
         const seen = new Set<string>();
         for (const r of settled) {
           if (r.status !== "fulfilled") continue;
-          for (const t of r.value.slice(0, 8)) {
+          for (const t of r.value) {
             if (seen.has(t.videoId)) continue;
             seen.add(t.videoId);
             merged.push(t);
           }
         }
-        setFeed(merged.slice(0, 20));
+        setFeed(merged);
+        setActiveFeedQuery(ENDLESS_DISCOVERY_QUERIES[1]);
         return;
       }
 
       const catDef = CATEGORIES.find((c) => c.id === category);
       if (catDef?.query) {
-        const { tracks } = await searchPiped(catDef.query, "videos");
-        setFeed(tracks.slice(0, 20));
+        const res = await searchPiped(catDef.query, "videos");
+        setFeed(res.tracks);
+        setFeedNextPage(res.nextpage);
+        setActiveFeedQuery(catDef.query);
       }
     } catch {
       setFeed([]);
@@ -193,6 +218,84 @@ export default function WatchHubPage() {
     void loadFeed();
   }, [loadFeed]);
 
+  // Endless Infinite Scroll loader for Watch Hub & Search Results
+  const loadMoreFeed = useCallback(async () => {
+    if (loadMoreLockRef.current || loadingFeed) return;
+    loadMoreLockRef.current = true;
+    setLoadingMoreFeed(true);
+
+    try {
+      // 1) Paginate active video search results
+      if (videoSearchResults !== null) {
+        if (!videoSearchNextPage || !query.trim()) return;
+        const res = await searchPiped(query.trim(), "videos", videoSearchNextPage);
+        setVideoSearchNextPage(res.nextpage);
+        setVideoSearchResults((prev) => {
+          const base = prev || [];
+          const seen = new Set(base.map((v) => v.videoId));
+          return [...base, ...res.tracks.filter((v) => !seen.has(v.videoId))];
+        });
+        return;
+      }
+
+      // 2) Paginate current category query or cycle endless discovery queries
+      const targetQuery =
+        activeFeedQuery ||
+        ENDLESS_DISCOVERY_QUERIES[discoveryCursor % ENDLESS_DISCOVERY_QUERIES.length];
+
+      const res = await searchPiped(targetQuery, "videos", feedNextPage);
+      if (res.nextpage) {
+        setFeedNextPage(res.nextpage);
+        setActiveFeedQuery(targetQuery);
+      } else {
+        const nextCursor = discoveryCursor + 1;
+        setDiscoveryCursor(nextCursor);
+        setFeedNextPage(null);
+        setActiveFeedQuery(
+          ENDLESS_DISCOVERY_QUERIES[nextCursor % ENDLESS_DISCOVERY_QUERIES.length]
+        );
+      }
+
+      if (res.tracks.length > 0) {
+        setFeed((prev) => {
+          const seen = new Set(prev.map((v) => v.videoId));
+          const unique = res.tracks.filter((v) => !seen.has(v.videoId));
+          return unique.length > 0 ? [...prev, ...unique] : prev;
+        });
+      }
+    } catch {
+      // ignore transient errors
+    } finally {
+      loadMoreLockRef.current = false;
+      setLoadingMoreFeed(false);
+    }
+  }, [
+    loadingFeed,
+    videoSearchResults,
+    videoSearchNextPage,
+    query,
+    activeFeedQuery,
+    discoveryCursor,
+    feedNextPage,
+  ]);
+
+  useEffect(() => {
+    const el = loadMoreSentinelRef.current;
+    if (!el || loadingFeed) return;
+
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          void loadMoreFeed();
+        }
+      },
+      { rootMargin: "320px" }
+    );
+
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [loadMoreFeed, loadingFeed]);
+
   const handleSearch = async (e: React.FormEvent) => {
     e.preventDefault();
     const trimmed = query.trim();
@@ -204,8 +307,9 @@ export default function WatchHubPage() {
         setChannelResults(found.slice(0, 8));
         setVideoSearchResults(null);
       } else {
-        const { tracks } = await searchPiped(trimmed, "videos");
-        setVideoSearchResults(tracks.slice(0, 20));
+        const res = await searchPiped(trimmed, "videos");
+        setVideoSearchResults(res.tracks);
+        setVideoSearchNextPage(res.nextpage);
         setChannelResults([]);
       }
     } catch {
@@ -671,6 +775,7 @@ export default function WatchHubPage() {
             </p>
           </div>
         ) : (
+          <div className="space-y-4">
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
             {displayedVideos.map((video) => {
               const uploadedText = formatUploadedThai(
@@ -733,6 +838,26 @@ export default function WatchHubPage() {
                 </button>
               );
             })}
+          </div>
+
+          {/* Endless Infinite Scroll Sentinel */}
+          <div ref={loadMoreSentinelRef} className="flex justify-center pt-3">
+            <button
+              type="button"
+              disabled={loadingMoreFeed}
+              onClick={() => void loadMoreFeed()}
+              className="px-5 py-2.5 rounded-full bg-[var(--bg-card)] border border-[var(--border-soft)] text-xs font-bold text-[var(--text-primary)] flex items-center gap-2 active:scale-95 transition-transform cursor-pointer"
+            >
+              {loadingMoreFeed ? (
+                <>
+                  <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF947E] dark:text-[#C9BDF4]" />
+                  <span>กำลังโหลดคลิปเพิ่ม...</span>
+                </>
+              ) : (
+                <span>โหลดคลิปเพิ่ม</span>
+              )}
+            </button>
+          </div>
           </div>
         )}
       </section>

@@ -1,6 +1,6 @@
 "use client";
 
-import { useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import {
   Clock,
   Loader2,
@@ -26,10 +26,14 @@ export default function SearchPage() {
   const [query, setQuery] = useState("");
   const [filter, setFilter] = useState<SearchFilter>(defaultSearchFilter);
   const [results, setResults] = useState<Track[]>([]);
+  const [nextpage, setNextpage] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [instanceUsed, setInstanceUsed] = useState<string | null>(null);
   const [hasSearched, setHasSearched] = useState(false);
+  const loadMoreRef = useRef<HTMLDivElement | null>(null);
+  const loadingMoreLockRef = useRef(false);
 
   const runSearch = async (searchQuery: string, searchFilter: SearchFilter) => {
     const trimmed = searchQuery.trim();
@@ -39,13 +43,19 @@ export default function SearchPage() {
     setLoading(true);
     setError(null);
     setHasSearched(true);
+    setNextpage(null);
 
     try {
-      const { tracks, instance } = await searchPiped(trimmed, searchFilter);
+      const { tracks, nextpage: next, instance } = await searchPiped(
+        trimmed,
+        searchFilter
+      );
       setResults(tracks);
+      setNextpage(next);
       setInstanceUsed(instance);
     } catch (err) {
       setResults([]);
+      setNextpage(null);
       setError(
         err instanceof Error
           ? err.message
@@ -55,6 +65,44 @@ export default function SearchPage() {
       setLoading(false);
     }
   };
+
+  const loadMoreResults = useCallback(async () => {
+    if (!nextpage || !query.trim() || loadingMoreLockRef.current) return;
+    loadingMoreLockRef.current = true;
+    setLoadingMore(true);
+    try {
+      const { tracks, nextpage: next } = await searchPiped(
+        query.trim(),
+        filter,
+        nextpage
+      );
+      setNextpage(next);
+      setResults((prev) => {
+        const seen = new Set(prev.map((t) => t.videoId));
+        return [...prev, ...tracks.filter((t) => !seen.has(t.videoId))];
+      });
+    } catch {
+      // ignore
+    } finally {
+      loadingMoreLockRef.current = false;
+      setLoadingMore(false);
+    }
+  }, [nextpage, query, filter]);
+
+  useEffect(() => {
+    const el = loadMoreRef.current;
+    if (!el || !nextpage || loading) return;
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0]?.isIntersecting) {
+          void loadMoreResults();
+        }
+      },
+      { rootMargin: "280px" }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [loadMoreResults, nextpage, loading]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -178,10 +226,32 @@ export default function SearchPage() {
           ))}
         </div>
       ) : results.length > 0 ? (
-        <div className="space-y-2.5">
-          {results.map((track) => (
-            <TrackCard key={track.videoId} track={track} queue={results} />
-          ))}
+        <div className="space-y-3">
+          <div className="space-y-2.5">
+            {results.map((track) => (
+              <TrackCard key={track.videoId} track={track} queue={results} />
+            ))}
+          </div>
+
+          {nextpage && (
+            <div ref={loadMoreRef} className="flex justify-center pt-2">
+              <button
+                type="button"
+                disabled={loadingMore}
+                onClick={() => void loadMoreResults()}
+                className="px-5 py-2.5 rounded-full bg-[var(--bg-card)] border border-[var(--border-soft)] text-xs font-bold text-[var(--text-primary)] flex items-center gap-2 active:scale-95 transition-transform cursor-pointer"
+              >
+                {loadingMore ? (
+                  <>
+                    <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF947E] dark:text-[#C9BDF4]" />
+                    <span>กำลังโหลดเพิ่ม...</span>
+                  </>
+                ) : (
+                  <span>โหลดผลลัพธ์เพิ่ม</span>
+                )}
+              </button>
+            </div>
+          )}
         </div>
       ) : hasSearched && !error ? (
         <div className="rounded-[2rem] bg-[var(--bg-card)] border border-[var(--border-soft)] p-8 text-center space-y-2">

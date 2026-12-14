@@ -37,6 +37,7 @@ interface PipedSearchItem {
 
 interface PipedSearchResponse {
   items?: PipedSearchItem[];
+  nextpage?: string | null;
 }
 
 export interface PipedAudioStream {
@@ -245,17 +246,25 @@ function mapPipedItemToTrack(
 
 export async function searchPiped(
   query: string,
-  filter: SearchFilter = "music_songs"
-): Promise<{ tracks: Track[]; instance: string }> {
+  filter: SearchFilter = "music_songs",
+  nextpage?: string | null
+): Promise<{ tracks: Track[]; nextpage: string | null; instance: string }> {
   const trimmed = query.trim();
   if (!trimmed) {
-    return { tracks: [], instance: preferredInstance ?? PIPED_INSTANCES[0] };
+    return {
+      tracks: [],
+      nextpage: null,
+      instance: preferredInstance ?? PIPED_INSTANCES[0],
+    };
   }
 
   const encodedQuery = encodeURIComponent(trimmed);
-  const { data, instance } = await requestPipedWithFallback<PipedSearchResponse>(
-    `/search?q=${encodedQuery}&filter=${filter}`
-  );
+  const path = nextpage
+    ? `/nextpage/search?nextpage=${encodeURIComponent(nextpage)}&q=${encodedQuery}&filter=${filter}`
+    : `/search?q=${encodedQuery}&filter=${filter}`;
+
+  const { data, instance } =
+    await requestPipedWithFallback<PipedSearchResponse>(path);
 
   const items = Array.isArray(data.items) ? data.items : [];
   const tracks: Track[] = [];
@@ -269,7 +278,11 @@ export async function searchPiped(
     tracks.push(mapped);
   }
 
-  return { tracks, instance };
+  return {
+    tracks,
+    nextpage: data.nextpage ?? null,
+    instance,
+  };
 }
 
 /**
@@ -464,6 +477,7 @@ interface PipedChannelResponse {
   bannerUrl?: string;
   description?: string;
   subscriberCount?: number;
+  nextpage?: string | null;
   relatedStreams?: PipedSearchItem[];
 }
 
@@ -475,6 +489,31 @@ export interface ChannelProfileData {
   description: string;
   subscriberCount: number;
   videos: Track[];
+  nextpage: string | null;
+}
+
+export async function fetchChannelNextPage(
+  channelId: string,
+  channelName: string,
+  nextpage: string
+): Promise<{ videos: Track[]; nextpage: string | null }> {
+  try {
+    const { data } = await requestPipedWithFallback<PipedChannelResponse>(
+      `/nextpage/channel/${encodeURIComponent(channelId)}?nextpage=${encodeURIComponent(nextpage)}`
+    );
+    const items = Array.isArray(data.relatedStreams) ? data.relatedStreams : [];
+    const videos: Track[] = [];
+    const seen = new Set<string>();
+    for (const item of items) {
+      const mapped = mapPipedItemToTrack(item, channelName);
+      if (!mapped || seen.has(mapped.videoId)) continue;
+      seen.add(mapped.videoId);
+      videos.push(mapped);
+    }
+    return { videos, nextpage: data.nextpage ?? null };
+  } catch {
+    return { videos: [], nextpage: null };
+  }
 }
 
 export async function fetchChannelProfile(
@@ -482,6 +521,17 @@ export async function fetchChannelProfile(
   fallbackName?: string
 ): Promise<ChannelProfileData> {
   const cleanId = channelId.trim();
+  let profile: ChannelProfileData = {
+    channelId: cleanId,
+    name: fallbackName || "YouTube Channel",
+    avatar: "",
+    banner: "",
+    description: "",
+    subscriberCount: -1,
+    videos: [],
+    nextpage: null,
+  };
+
   try {
     const { data } = await requestPipedWithFallback<PipedChannelResponse>(
       `/channel/${encodeURIComponent(cleanId)}`
@@ -497,7 +547,7 @@ export async function fetchChannelProfile(
       videos.push(mapped);
     }
 
-    return {
+    profile = {
       channelId: data.id || cleanId,
       name: data.name || fallbackName || "YouTube Channel",
       avatar: data.avatarUrl || "",
@@ -506,23 +556,59 @@ export async function fetchChannelProfile(
       subscriberCount:
         typeof data.subscriberCount === "number" ? data.subscriberCount : -1,
       videos,
+      nextpage: data.nextpage ?? null,
     };
   } catch {
-    // Fallback via search if /channel/{id} is unavailable on public Piped
-    const videos = fallbackName
-      ? (await searchPiped(fallbackName, "videos").catch(() => ({ tracks: [] })))
-          .tracks
-      : [];
-    return {
-      channelId: cleanId,
-      name: fallbackName || "YouTube Channel",
-      avatar: "",
-      banner: "",
-      description: "",
-      subscriberCount: -1,
-      videos,
-    };
+    // Keep default profile and fall through to video search fallback below
   }
+
+  // Fetch exact channel videos via YouTube's official public RSS feed (guarantees 100% exact channel match & original Thai titles!)
+  if (cleanId.startsWith("UC")) {
+    try {
+      const rssRes = await fetch(
+        `/api/channel-feed/${encodeURIComponent(cleanId)}`,
+        { cache: "no-store" }
+      );
+      if (rssRes.ok) {
+        const rssData = (await rssRes.json()) as {
+          channelName?: string;
+          videos?: Track[];
+        };
+        if (rssData.channelName && profile.name === "YouTube Channel") {
+          profile.name = rssData.channelName;
+        }
+        if (Array.isArray(rssData.videos) && rssData.videos.length > 0) {
+          // Merge RSS (top 15 newest exact Thai titles) + any extra Piped videos
+          const seen = new Set(rssData.videos.map((v) => v.videoId));
+          const merged = [
+            ...rssData.videos,
+            ...profile.videos.filter((v) => !seen.has(v.videoId)),
+          ];
+          profile.videos = merged;
+        }
+      }
+    } catch {
+      // fall through
+    }
+  }
+
+  // Fallback only if both RSS and Piped relatedStreams are empty — strictly match channelId or exact channel name!
+  if (profile.videos.length === 0 && profile.name && profile.name !== "YouTube Channel") {
+    try {
+      const { tracks } = await searchPiped(profile.name, "videos");
+      const nameLower = profile.name.trim().toLowerCase();
+      const exactChannel = tracks.filter(
+        (t) =>
+          (t.uploaderUrl && t.uploaderUrl.includes(cleanId)) ||
+          t.author.trim().toLowerCase() === nameLower
+      );
+      profile.videos = exactChannel;
+    } catch {
+      // ignore
+    }
+  }
+
+  return profile;
 }
 
 export async function fetchPipedChannelVideos(
