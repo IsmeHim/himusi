@@ -1,8 +1,12 @@
 "use client";
 
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import { getAudioStreamUrl } from "@/lib/piped";
-import { usePlayerStore } from "@/store/usePlayerStore";
+import {
+  buildTasteProfile,
+  fetchSmartRecommendations,
+} from "@/lib/recommend";
+import { MAX_QUEUE_SIZE, usePlayerStore } from "@/store/usePlayerStore";
 import { useLibraryStore } from "@/store/useLibraryStore";
 import { useSettingsStore, type EqPreset } from "@/store/useSettingsStore";
 import { useAmbientStore } from "@/store/useAmbientStore";
@@ -29,13 +33,62 @@ function isIosDevice(): boolean {
   );
 }
 
+let cachedSilentWavUrl: string | null = null;
+
+/**
+ * Generates a valid 1-second silent PCM WAV Blob URL in memory.
+ * Playing this in a looped <audio> element while YouTube IFrame is active lets the
+ * parent page own the iOS Lock Screen / Control Center Media Session.
+ */
+function getSilentWavUrl(): string | null {
+  if (typeof window === "undefined") return null;
+  if (cachedSilentWavUrl) return cachedSilentWavUrl;
+
+  const sampleRate = 8000;
+  const numSamples = sampleRate; // 1 second
+  const buffer = new ArrayBuffer(44 + numSamples);
+  const view = new DataView(buffer);
+
+  const writeStr = (offset: number, str: string) => {
+    for (let i = 0; i < str.length; i++) {
+      view.setUint8(offset + i, str.charCodeAt(i));
+    }
+  };
+
+  writeStr(0, "RIFF");
+  view.setUint32(4, 36 + numSamples, true);
+  writeStr(8, "WAVE");
+  writeStr(12, "fmt ");
+  view.setUint32(16, 16, true); // PCM chunk size
+  view.setUint16(20, 1, true); // PCM format
+  view.setUint16(22, 1, true); // Mono
+  view.setUint32(24, sampleRate, true);
+  view.setUint32(28, sampleRate, true); // ByteRate (8-bit mono)
+  view.setUint16(32, 1, true); // BlockAlign
+  view.setUint16(34, 8, true); // BitsPerSample
+  writeStr(36, "data");
+  view.setUint32(40, numSamples, true);
+
+  // 0x80 is exact digital silence for 8-bit unsigned PCM
+  new Uint8Array(buffer, 44).fill(0x80);
+
+  const blob = new Blob([buffer], { type: "audio/wav" });
+  cachedSilentWavUrl = URL.createObjectURL(blob);
+  return cachedSilentWavUrl;
+}
+
 interface YTPlayer {
-  loadVideoById: (videoId: string) => void;
+  loadVideoById: (videoId: string | { videoId: string; startSeconds?: number }) => void;
   playVideo: () => void;
   pauseVideo: () => void;
   stopVideo: () => void;
   seekTo: (seconds: number, allowSeekAhead?: boolean) => void;
   setVolume: (volume: number) => void;
+  setPlaybackQuality?: (quality: string) => void;
+  loadModule?: (moduleName: string) => void;
+  unloadModule?: (moduleName: string) => void;
+  setOption?: (moduleName: string, option: string, value: unknown) => void;
+  getIframe?: () => HTMLIFrameElement;
   getCurrentTime: () => number;
   getDuration: () => number;
   getPlayerState: () => number;
@@ -118,21 +171,36 @@ function loadYouTubeIframeAPI(): Promise<YTNamespace> {
  */
 export function AudioPlayerProvider() {
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const silentAnchorRef = useRef<HTMLAudioElement | null>(null);
   const ytContainerRef = useRef<HTMLDivElement | null>(null);
   const ytPlayerRef = useRef<YTPlayer | null>(null);
   const ytReadyRef = useRef<boolean>(false);
   const latestRequestIdRef = useRef<number>(0);
 
   const currentTrack = usePlayerStore((s) => s.currentTrack);
+  const queueLength = usePlayerStore((s) => s.queue.length);
   const streamRequestId = usePlayerStore((s) => s.streamRequestId);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const playbackMode = usePlayerStore((s) => s.playbackMode);
+  const mediaMode = usePlayerStore((s) => s.mediaMode);
+  const isFullPlayerOpen = usePlayerStore((s) => s.isFullPlayerOpen);
+  const videoCaptions = usePlayerStore((s) => s.videoCaptions);
+  const videoQuality = usePlayerStore((s) => s.videoQuality);
   const playCommandId = usePlayerStore((s) => s.playCommandId);
+
+  const [videoStageRect, setVideoStageRect] = useState<{
+    top: number;
+    left: number;
+    width: number;
+    height: number;
+  } | null>(null);
   const pendingSeekTime = usePlayerStore((s) => s.pendingSeekTime);
   const volume = usePlayerStore((s) => s.volume);
 
   const setIsPlaying = usePlayerStore((s) => s.setIsPlaying);
   const setIsLoadingStream = usePlayerStore((s) => s.setIsLoadingStream);
+  const setIsAutoFillingQueue = usePlayerStore((s) => s.setIsAutoFillingQueue);
+  const appendAutoFillTracks = usePlayerStore((s) => s.appendAutoFillTracks);
   const setError = usePlayerStore((s) => s.setError);
   const setActiveInstance = usePlayerStore((s) => s.setActiveInstance);
   const setPlaybackMode = usePlayerStore((s) => s.setPlaybackMode);
@@ -141,6 +209,10 @@ export function AudioPlayerProvider() {
   const playNext = usePlayerStore((s) => s.playNext);
   const playPrevious = usePlayerStore((s) => s.playPrevious);
   const seekTo = usePlayerStore((s) => s.seekTo);
+
+  const autoFillLockRef = useRef<boolean>(false);
+  const lastAutoFillAtRef = useRef<number>(0);
+  const sessionPlayedIdsRef = useRef<Set<string>>(new Set());
 
   const fetchFavorites = useLibraryStore((s) => s.fetchFavorites);
   const fetchPlaylists = useLibraryStore((s) => s.fetchPlaylists);
@@ -166,44 +238,240 @@ export function AudioPlayerProvider() {
     usePlayerStore.getState().playNext(true);
   };
 
-  // Hydrate MongoDB favorites, playlists & history on mount
+  // Hydrate MongoDB favorites, playlists & history on mount + prepare silent WAV anchor
   useEffect(() => {
     void fetchFavorites();
     void fetchPlaylists();
     void fetchHistory();
+
+    const anchor = silentAnchorRef.current;
+    const url = getSilentWavUrl();
+    if (anchor && url && !anchor.src) {
+      anchor.src = url;
+    }
   }, [fetchFavorites, fetchPlaylists, fetchHistory]);
 
-  const ensureYouTubePlayer = async (videoId: string): Promise<void> => {
+  // Endless Auto-Fill Queue: keeps Up Next topped up to 20 tracks automatically
+  useEffect(() => {
+    if (!currentTrack) return;
+    sessionPlayedIdsRef.current.add(currentTrack.videoId);
+
+    if (queueLength >= MAX_QUEUE_SIZE || autoFillLockRef.current) return;
+
+    // Small cooldown to avoid hammering Piped if search returns fewer items
+    const now = Date.now();
+    if (now - lastAutoFillAtRef.current < 4000) return;
+
+    const timer = setTimeout(async () => {
+      if (autoFillLockRef.current) return;
+      const latestQueue = usePlayerStore.getState().queue;
+      if (latestQueue.length >= MAX_QUEUE_SIZE) return;
+
+      autoFillLockRef.current = true;
+      lastAutoFillAtRef.current = Date.now();
+      setIsAutoFillingQueue(true);
+
+      try {
+        const lib = useLibraryStore.getState();
+        const profile = buildTasteProfile(
+          lib.favorites,
+          [
+            {
+              ...currentTrack,
+              playCount: 3,
+              lastPlayedAt: new Date().toISOString(),
+            },
+            ...lib.recentTracks,
+          ],
+          lib.topTracks,
+          lib.playlists
+        );
+
+        // Exclude tracks already in queue or played in this session
+        for (const t of latestQueue) profile.knownVideoIds.add(t.videoId);
+        for (const id of sessionPlayedIdsRef.current) profile.knownVideoIds.add(id);
+
+        const needed = MAX_QUEUE_SIZE - latestQueue.length;
+        const result = await fetchSmartRecommendations(profile, Math.max(needed + 4, 8));
+        const fresh = result.tracks.filter(
+          (t) =>
+            !latestQueue.some((q) => q.videoId === t.videoId) &&
+            !sessionPlayedIdsRef.current.has(t.videoId)
+        );
+        appendAutoFillTracks(fresh.length > 0 ? fresh : result.tracks);
+      } catch {
+        // non-fatal; will retry when next track finishes
+      } finally {
+        autoFillLockRef.current = false;
+        setIsAutoFillingQueue(false);
+      }
+    }, 900);
+
+    return () => clearTimeout(timer);
+  }, [currentTrack, queueLength, appendAutoFillTracks, setIsAutoFillingQueue]);
+
+  // When user switches to Video Mode while playing via native <audio>, hand off seamlessly to YouTube IFrame
+  useEffect(() => {
+    if (mediaMode !== "video" || !currentTrack) return;
+    if (playbackMode === "youtube") return;
+
+    const audio = audioRef.current;
+    const resumeAt = audio?.currentTime || usePlayerStore.getState().currentTime || 0;
+    if (audio) {
+      audio.pause();
+    }
+    setPlaybackMode("youtube");
+    setActiveInstance("YouTube Video");
+    void ensureYouTubePlayer(currentTrack.videoId, resumeAt);
+  }, [mediaMode, currentTrack, playbackMode, setPlaybackMode, setActiveInstance]);
+
+  // Apply Video Captions (CC) & Quality preferences to active YouTube Player
+  useEffect(() => {
+    const yt = ytPlayerRef.current;
+    if (!yt || !ytReadyRef.current) return;
+    try {
+      if (videoCaptions) {
+        yt.loadModule?.("captions");
+        yt.setOption?.("captions", "reload", true);
+      } else {
+        yt.unloadModule?.("captions");
+      }
+    } catch {
+      // ignore
+    }
+  }, [videoCaptions, playbackMode, streamRequestId]);
+
+  useEffect(() => {
+    const yt = ytPlayerRef.current;
+    if (!yt || !ytReadyRef.current) return;
+    try {
+      yt.setPlaybackQuality?.(videoQuality);
+    } catch {
+      // ignore
+    }
+  }, [videoQuality, playbackMode, streamRequestId]);
+
+  // Dock persistent YouTube IFrame smoothly over #musi-video-stage when Video Mode is visible
+  useEffect(() => {
+    if (mediaMode !== "video" || !isFullPlayerOpen) {
+      setVideoStageRect(null);
+      return;
+    }
+
+    let rafId = 0;
+    const syncRect = () => {
+      const stage = document.getElementById("musi-video-stage");
+      if (!stage) {
+        setVideoStageRect(null);
+        return;
+      }
+      const r = stage.getBoundingClientRect();
+      if (r.width > 10 && r.height > 10) {
+        setVideoStageRect({
+          top: r.top,
+          left: r.left,
+          width: r.width,
+          height: r.height,
+        });
+      } else {
+        setVideoStageRect(null);
+      }
+    };
+
+    const scheduleSync = () => {
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(syncRect);
+    };
+
+    scheduleSync();
+    const interval = setInterval(syncRect, 250);
+    window.addEventListener("resize", scheduleSync);
+    window.addEventListener("orientationchange", scheduleSync);
+
+    return () => {
+      cancelAnimationFrame(rafId);
+      clearInterval(interval);
+      window.removeEventListener("resize", scheduleSync);
+      window.removeEventListener("orientationchange", scheduleSync);
+    };
+  }, [mediaMode, isFullPlayerOpen, currentTrack]);
+
+  // Listen for fullscreen video trigger from FullScreenPlayer
+  useEffect(() => {
+    const onRequestFullscreen = () => {
+      const iframe = ytPlayerRef.current?.getIframe?.();
+      if (!iframe) return;
+      if (iframe.requestFullscreen) {
+        void iframe.requestFullscreen();
+      } else if (
+        (iframe as unknown as { webkitRequestFullscreen?: () => void })
+          .webkitRequestFullscreen
+      ) {
+        (iframe as unknown as { webkitRequestFullscreen: () => void }).webkitRequestFullscreen();
+      }
+    };
+    window.addEventListener("musi-video-fullscreen", onRequestFullscreen);
+    return () =>
+      window.removeEventListener("musi-video-fullscreen", onRequestFullscreen);
+  }, []);
+
+  // Keep Silent Audio Anchor synced with YouTube IFrame mode so iOS Lock Screen
+  // & Control Center always stay bound to our Media Session handlers
+  useEffect(() => {
+    const anchor = silentAnchorRef.current;
+    if (!anchor) return;
+
+    if (playbackMode === "youtube" && isPlaying) {
+      if (!anchor.src) {
+        const url = getSilentWavUrl();
+        if (url) anchor.src = url;
+      }
+      anchor.play().catch(() => {});
+    } else if (playbackMode !== "youtube") {
+      anchor.pause();
+    }
+  }, [playbackMode, isPlaying]);
+
+  const ensureYouTubePlayer = async (
+    videoId: string,
+    startSeconds?: number
+  ): Promise<void> => {
     const YT = await loadYouTubeIframeAPI();
     if (!ytContainerRef.current) return;
 
     if (ytPlayerRef.current && ytReadyRef.current) {
       ytPlayerRef.current.setVolume(Math.round(usePlayerStore.getState().volume * 100));
-      ytPlayerRef.current.loadVideoById(videoId);
+      if (typeof startSeconds === "number" && startSeconds > 0) {
+        ytPlayerRef.current.loadVideoById({ videoId, startSeconds });
+      } else {
+        ytPlayerRef.current.loadVideoById(videoId);
+      }
       ytPlayerRef.current.playVideo();
       return;
     }
 
     await new Promise<void>((resolve, reject) => {
       try {
-        // Clear container before creating fresh player node
         if (ytContainerRef.current) {
           ytContainerRef.current.innerHTML = "";
           const mountNode = document.createElement("div");
+          mountNode.style.width = "100%";
+          mountNode.style.height = "100%";
           ytContainerRef.current.appendChild(mountNode);
 
           ytPlayerRef.current = new YT.Player(mountNode, {
-            height: "200",
-            width: "200",
+            height: "100%",
+            width: "100%",
             videoId,
             playerVars: {
               autoplay: 1,
               playsinline: 1,
-              controls: 0,
-              disablekb: 1,
-              fs: 0,
+              controls: 1,
+              fs: 1,
               rel: 0,
               modestbranding: 1,
+              cc_load_policy: usePlayerStore.getState().videoCaptions ? 1 : 0,
+              start: startSeconds ? Math.floor(startSeconds) : 0,
               origin: window.location.origin,
             },
             events: {
@@ -513,10 +781,11 @@ export function AudioPlayerProvider() {
     return () => clearInterval(timer);
   }, [sleepEndTime, sleepFadeOut, setSleepRemainingSec, cancelSleepTimer]);
 
-  // Poll progress while playing in YouTube fallback mode
+  // Poll progress & update Lock Screen position state while playing in YouTube mode
   useEffect(() => {
     if (playbackMode !== "youtube" || !isPlaying) return;
 
+    let ticks = 0;
     const interval = setInterval(() => {
       const yt = ytPlayerRef.current;
       if (!yt || !ytReadyRef.current) return;
@@ -524,6 +793,26 @@ export function AudioPlayerProvider() {
         const cur = yt.getCurrentTime?.() || 0;
         const dur = yt.getDuration?.() || 0;
         setProgress(cur, dur > 0 ? dur : undefined);
+
+        // Update Media Session position every ~1s so iOS Lock Screen progress bar stays accurate
+        ticks += 1;
+        if (
+          ticks % 7 === 0 &&
+          dur > 0 &&
+          typeof navigator !== "undefined" &&
+          "mediaSession" in navigator &&
+          typeof navigator.mediaSession.setPositionState === "function"
+        ) {
+          try {
+            navigator.mediaSession.setPositionState({
+              duration: dur,
+              playbackRate: 1,
+              position: Math.min(cur, dur),
+            });
+          } catch {
+            // ignore
+          }
+        }
       } catch {
         // ignore
       }
@@ -538,12 +827,15 @@ export function AudioPlayerProvider() {
 
     if (playbackMode === "youtube") {
       const yt = ytPlayerRef.current;
+      const anchor = silentAnchorRef.current;
       if (!yt || !ytReadyRef.current) return;
       try {
         if (isPlaying) {
           yt.playVideo();
+          anchor?.play().catch(() => {});
         } else {
           yt.pauseVideo();
+          anchor?.pause();
         }
       } catch {
         // ignore
@@ -648,6 +940,7 @@ export function AudioPlayerProvider() {
     safeSetHandler("play", () => {
       const mode = usePlayerStore.getState().playbackMode;
       if (mode === "youtube" && ytPlayerRef.current && ytReadyRef.current) {
+        silentAnchorRef.current?.play().catch(() => {});
         ytPlayerRef.current.playVideo();
         setIsPlaying(true);
       } else {
@@ -662,6 +955,7 @@ export function AudioPlayerProvider() {
       const mode = usePlayerStore.getState().playbackMode;
       if (mode === "youtube" && ytPlayerRef.current && ytReadyRef.current) {
         ytPlayerRef.current.pauseVideo();
+        silentAnchorRef.current?.pause();
         setIsPlaying(false);
       } else {
         const audio = audioRef.current;
@@ -799,11 +1093,67 @@ export function AudioPlayerProvider() {
         }}
       />
 
-      {/* Persistent off-screen YouTube IFrame container for seamless fallback */}
+      {/* Silent Audio Anchor: keeps iOS Lock Screen & Control Center bound to our Media Session in YouTube mode */}
+      <audio
+        ref={silentAnchorRef}
+        loop
+        playsInline
+        preload="auto"
+        className="sr-only"
+        onPlay={() => {
+          if (
+            usePlayerStore.getState().playbackMode === "youtube" &&
+            ytPlayerRef.current &&
+            ytReadyRef.current
+          ) {
+            try {
+              ytPlayerRef.current.playVideo();
+              setIsPlaying(true);
+            } catch {
+              // ignore
+            }
+          }
+        }}
+        onPause={() => {
+          if (
+            usePlayerStore.getState().playbackMode === "youtube" &&
+            ytPlayerRef.current &&
+            ytReadyRef.current &&
+            !document.hidden
+          ) {
+            try {
+              ytPlayerRef.current.pauseVideo();
+              setIsPlaying(false);
+            } catch {
+              // ignore
+            }
+          }
+        }}
+      />
+
+      {/* Persistent YouTube IFrame container: off-screen in Audio mode, seamlessly docked over #musi-video-stage in Video mode */}
       <div
         ref={ytContainerRef}
-        aria-hidden="true"
-        className="fixed -bottom-[9999px] -right-[9999px] w-[200px] h-[200px] opacity-0 pointer-events-none overflow-hidden"
+        aria-hidden={!videoStageRect}
+        style={
+          videoStageRect
+            ? {
+                position: "fixed",
+                top: `${videoStageRect.top}px`,
+                left: `${videoStageRect.left}px`,
+                width: `${videoStageRect.width}px`,
+                height: `${videoStageRect.height}px`,
+                zIndex: 55,
+                borderRadius: "1.5rem",
+                overflow: "hidden",
+              }
+            : undefined
+        }
+        className={
+          videoStageRect
+            ? "shadow-xl bg-black"
+            : "fixed -bottom-[9999px] -right-[9999px] w-[200px] h-[200px] opacity-0 pointer-events-none overflow-hidden"
+        }
       />
     </>
   );

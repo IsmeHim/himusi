@@ -4,6 +4,11 @@ export interface Track {
   author: string;
   thumbnail: string;
   duration: number; // in seconds
+  uploadedDate?: string;
+  uploaded?: number; // epoch ms
+  views?: number;
+  uploaderUrl?: string;
+  uploaderAvatar?: string;
 }
 
 export interface FavoriteTrackDoc extends Track {

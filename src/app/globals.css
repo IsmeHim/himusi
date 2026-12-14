@@ -46,7 +46,8 @@ html,
 body {
   background-color: var(--bg-main);
   color: var(--text-primary);
-  overscroll-behavior-y: none;
+  overflow-x: hidden;
+  overscroll-behavior: none;
   -webkit-tap-highlight-color: transparent;
 }
 

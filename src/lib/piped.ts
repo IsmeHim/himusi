@@ -27,6 +27,11 @@ interface PipedSearchItem {
   title?: string;
   thumbnail?: string;
   uploaderName?: string;
+  uploaderUrl?: string;
+  uploaderAvatar?: string;
+  uploadedDate?: string;
+  uploaded?: number;
+  views?: number;
   duration?: number;
 }
 
@@ -148,6 +153,96 @@ export function formatDuration(seconds: number): string {
   return `${mins}:${String(secs).padStart(2, "0")}`;
 }
 
+export function formatViewsThai(views?: number): string {
+  if (!views || !Number.isFinite(views) || views <= 0) return "";
+  if (views >= 1_000_000) return `${(views / 1_000_000).toFixed(1)}M ครั้ง`;
+  if (views >= 10_000) return `${(views / 10_000).toFixed(1)} หมื่น ครั้ง`;
+  if (views >= 1_000) return `${(views / 1_000).toFixed(1)}K ครั้ง`;
+  return `${views} ครั้ง`;
+}
+
+export function formatUploadedThai(
+  uploaded?: number,
+  uploadedDate?: string
+): string {
+  if (uploaded && Number.isFinite(uploaded) && uploaded > 0) {
+    const date = new Date(uploaded);
+    const diffMs = Date.now() - uploaded;
+    const diffMins = Math.floor(diffMs / 60_000);
+    const diffHours = Math.floor(diffMs / 3_600_000);
+    const diffDays = Math.floor(diffMs / 86_400_000);
+
+    const dateStr = date.toLocaleDateString("th-TH", {
+      day: "numeric",
+      month: "short",
+      year: diffDays > 300 ? "2-digit" : undefined,
+    });
+
+    let rel = "";
+    if (diffMins < 60) {
+      rel = `${Math.max(1, diffMins)} นาทีที่แล้ว`;
+    } else if (diffHours < 24) {
+      rel = `${diffHours} ชม. ที่แล้ว`;
+    } else if (diffDays < 30) {
+      rel = `${diffDays} วันที่แล้ว`;
+    } else if (diffDays < 365) {
+      rel = `${Math.floor(diffDays / 30)} เดือนที่แล้ว`;
+    } else {
+      rel = `${Math.floor(diffDays / 365)} ปีที่แล้ว`;
+    }
+
+    return `${dateStr} (${rel})`;
+  }
+
+  if (uploadedDate) {
+    return uploadedDate
+      .replace(/Streamed\s+/i, "ไลฟ์เมื่อ ")
+      .replace(/(\d+)\s*seconds?\s*ago/i, "$1 วินาทีที่แล้ว")
+      .replace(/(\d+)\s*minutes?\s*ago/i, "$1 นาทีที่แล้ว")
+      .replace(/(\d+)\s*hours?\s*ago/i, "$1 ชม. ที่แล้ว")
+      .replace(/(\d+)\s*days?\s*ago/i, "$1 วันที่แล้ว")
+      .replace(/(\d+)\s*weeks?\s*ago/i, "$1 สัปดาห์ที่แล้ว")
+      .replace(/(\d+)\s*months?\s*ago/i, "$1 เดือนที่แล้ว")
+      .replace(/(\d+)\s*years?\s*ago/i, "$1 ปีที่แล้ว");
+  }
+
+  return "";
+}
+
+export function extractChannelId(urlOrId?: string): string {
+  if (!urlOrId) return "";
+  const match = urlOrId.match(/\/channel\/([^/?]+)/);
+  return match ? match[1] : urlOrId.replace(/^\/+/, "");
+}
+
+function mapPipedItemToTrack(
+  item: PipedSearchItem,
+  fallbackAuthor?: string
+): Track | null {
+  if (!item.url || !item.title) return null;
+  const videoId = extractVideoId(item.url);
+  if (!videoId) return null;
+
+  return {
+    videoId,
+    title: item.title,
+    author: item.uploaderName || fallbackAuthor || "Unknown Artist",
+    thumbnail:
+      item.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
+    duration:
+      typeof item.duration === "number" && item.duration > 0 ? item.duration : 0,
+    uploadedDate: item.uploadedDate || undefined,
+    uploaded:
+      typeof item.uploaded === "number" && item.uploaded > 0
+        ? item.uploaded
+        : undefined,
+    views:
+      typeof item.views === "number" && item.views >= 0 ? item.views : undefined,
+    uploaderUrl: item.uploaderUrl || undefined,
+    uploaderAvatar: item.uploaderAvatar || undefined,
+  };
+}
+
 export async function searchPiped(
   query: string,
   filter: SearchFilter = "music_songs"
@@ -167,20 +262,11 @@ export async function searchPiped(
   const seen = new Set<string>();
 
   for (const item of items) {
-    if (!item.url || !item.title) continue;
     if (item.type && item.type !== "stream") continue;
-    const videoId = extractVideoId(item.url);
-    if (!videoId || seen.has(videoId)) continue;
-    seen.add(videoId);
-
-    tracks.push({
-      videoId,
-      title: item.title,
-      author: item.uploaderName || "Unknown Artist",
-      thumbnail:
-        item.thumbnail || `https://i.ytimg.com/vi/${videoId}/hqdefault.jpg`,
-      duration: typeof item.duration === "number" && item.duration > 0 ? item.duration : 0,
-    });
+    const mapped = mapPipedItemToTrack(item);
+    if (!mapped || seen.has(mapped.videoId)) continue;
+    seen.add(mapped.videoId);
+    tracks.push(mapped);
   }
 
   return { tracks, instance };
@@ -322,4 +408,152 @@ export async function fetchPipedPlaylist(
     tracks,
     instance,
   };
+}
+
+export interface ChannelSummary {
+  channelId: string;
+  name: string;
+  avatar: string;
+  subscribers?: number;
+}
+
+interface PipedChannelSearchItem {
+  url?: string;
+  type?: string;
+  name?: string;
+  thumbnail?: string;
+  subscribers?: number;
+}
+
+export async function searchPipedChannels(
+  query: string
+): Promise<ChannelSummary[]> {
+  const trimmed = query.trim();
+  if (!trimmed) return [];
+
+  const { data } = await requestPipedWithFallback<{
+    items?: PipedChannelSearchItem[];
+  }>(`/search?q=${encodeURIComponent(trimmed)}&filter=channels`);
+
+  const items = Array.isArray(data.items) ? data.items : [];
+  const channels: ChannelSummary[] = [];
+  const seen = new Set<string>();
+
+  for (const item of items) {
+    if (!item.url || !item.name) continue;
+    const match = item.url.match(/\/channel\/([^/?]+)/);
+    const channelId = match ? match[1] : item.url.replace(/^\/+/, "");
+    if (!channelId || seen.has(channelId)) continue;
+    seen.add(channelId);
+
+    channels.push({
+      channelId,
+      name: item.name,
+      avatar: item.thumbnail || "",
+      subscribers: item.subscribers,
+    });
+  }
+
+  return channels;
+}
+
+interface PipedChannelResponse {
+  id?: string;
+  name?: string;
+  avatarUrl?: string;
+  bannerUrl?: string;
+  description?: string;
+  subscriberCount?: number;
+  relatedStreams?: PipedSearchItem[];
+}
+
+export interface ChannelProfileData {
+  channelId: string;
+  name: string;
+  avatar: string;
+  banner: string;
+  description: string;
+  subscriberCount: number;
+  videos: Track[];
+}
+
+export async function fetchChannelProfile(
+  channelId: string,
+  fallbackName?: string
+): Promise<ChannelProfileData> {
+  const cleanId = channelId.trim();
+  try {
+    const { data } = await requestPipedWithFallback<PipedChannelResponse>(
+      `/channel/${encodeURIComponent(cleanId)}`
+    );
+
+    const items = Array.isArray(data.relatedStreams) ? data.relatedStreams : [];
+    const videos: Track[] = [];
+    const seen = new Set<string>();
+    for (const item of items) {
+      const mapped = mapPipedItemToTrack(item, data.name || fallbackName);
+      if (!mapped || seen.has(mapped.videoId)) continue;
+      seen.add(mapped.videoId);
+      videos.push(mapped);
+    }
+
+    return {
+      channelId: data.id || cleanId,
+      name: data.name || fallbackName || "YouTube Channel",
+      avatar: data.avatarUrl || "",
+      banner: data.bannerUrl || "",
+      description: data.description || "",
+      subscriberCount:
+        typeof data.subscriberCount === "number" ? data.subscriberCount : -1,
+      videos,
+    };
+  } catch {
+    // Fallback via search if /channel/{id} is unavailable on public Piped
+    const videos = fallbackName
+      ? (await searchPiped(fallbackName, "videos").catch(() => ({ tracks: [] })))
+          .tracks
+      : [];
+    return {
+      channelId: cleanId,
+      name: fallbackName || "YouTube Channel",
+      avatar: "",
+      banner: "",
+      description: "",
+      subscriberCount: -1,
+      videos,
+    };
+  }
+}
+
+export async function fetchPipedChannelVideos(
+  channelId: string,
+  channelNameFallback?: string
+): Promise<Track[]> {
+  const profile = await fetchChannelProfile(channelId, channelNameFallback);
+  return profile.videos;
+}
+
+export async function fetchTrendingVideos(region = "TH"): Promise<Track[]> {
+  try {
+    const { data } = await requestPipedWithFallback<PipedSearchItem[]>(
+      `/trending?region=${encodeURIComponent(region)}`
+    );
+    const items = Array.isArray(data) ? data : [];
+    const tracks: Track[] = [];
+    const seen = new Set<string>();
+
+    for (const item of items) {
+      const mapped = mapPipedItemToTrack(item, "YouTube");
+      if (!mapped || seen.has(mapped.videoId)) continue;
+      seen.add(mapped.videoId);
+      tracks.push(mapped);
+    }
+
+    if (tracks.length > 0) return tracks;
+  } catch {
+    // Fallback to Thai trending video search if /trending fails
+  }
+
+  const { tracks } = await searchPiped("คลิปมาแรง ไทย ล่าสุด", "videos");
+  return tracks;
 }

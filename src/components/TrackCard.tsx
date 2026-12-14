@@ -1,6 +1,7 @@
 "use client";
 
-import { Heart, ListPlus, Play, Trash2 } from "lucide-react";
+import { useState } from "react";
+import { Check, Heart, ListEnd, ListPlus, Play, Trash2 } from "lucide-react";
 import type { Track } from "@/types/music";
 import { formatDuration } from "@/lib/piped";
 import { usePlayerStore } from "@/store/usePlayerStore";
@@ -14,9 +15,12 @@ interface TrackCardProps {
 }
 
 export function TrackCard({ track, queue, onRemove }: TrackCardProps) {
+  const [justQueued, setJustQueued] = useState(false);
+
   const currentTrack = usePlayerStore((s) => s.currentTrack);
   const isPlaying = usePlayerStore((s) => s.isPlaying);
   const playTrack = usePlayerStore((s) => s.playTrack);
+  const addToQueue = usePlayerStore((s) => s.addToQueue);
   const togglePlay = usePlayerStore((s) => s.togglePlay);
 
   const favorites = useLibraryStore((s) => s.favorites);
@@ -95,12 +99,34 @@ export function TrackCard({ track, queue, onRemove }: TrackCardProps) {
       </button>
 
       {/* Action Buttons */}
-      <div className="flex items-center gap-1 shrink-0">
+      <div className="flex items-center gap-0.5 shrink-0">
+        <button
+          type="button"
+          onClick={() => {
+            addToQueue(track, true);
+            setJustQueued(true);
+            setTimeout(() => setJustQueued(false), 1200);
+          }}
+          aria-label="เพิ่มเข้าคิว Up Next"
+          title="เพิ่มเข้าคิว Up Next"
+          className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
+            justQueued
+              ? "bg-[#D9F4EA] dark:bg-[#27403B] text-[#45A183] dark:text-[#9FE2CB]"
+              : "text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)] hover:text-[#D96953] dark:hover:text-[#D5C9FA]"
+          }`}
+        >
+          {justQueued ? (
+            <Check className="w-4 h-4" />
+          ) : (
+            <ListEnd className="w-4 h-4" />
+          )}
+        </button>
+
         <button
           type="button"
           onClick={() => void toggleFavorite(track)}
           aria-label={favorited ? "Remove from favorites" : "Add to favorites"}
-          className={`w-9 h-9 rounded-full flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
+          className={`w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center transition-all active:scale-90 cursor-pointer ${
             favorited
               ? "bg-[#FFE2EC] dark:bg-[#493244] text-[#EC6B93]"
               : "text-[var(--text-secondary)] hover:bg-[var(--bg-elevated)]"
@@ -113,7 +139,7 @@ export function TrackCard({ track, queue, onRemove }: TrackCardProps) {
           type="button"
           onClick={() => openPlaylistModal(track)}
           aria-label="Add to playlist"
-          className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[#E7F6F0] dark:hover:bg-[#2E3F3D] hover:text-[#4EA88C] dark:hover:text-[#9FE2CB] transition-all active:scale-90 cursor-pointer"
+          className="w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[#E7F6F0] dark:hover:bg-[#2E3F3D] hover:text-[#4EA88C] dark:hover:text-[#9FE2CB] transition-all active:scale-90 cursor-pointer"
         >
           <ListPlus className="w-4 h-4" />
         </button>
@@ -123,7 +149,7 @@ export function TrackCard({ track, queue, onRemove }: TrackCardProps) {
             type="button"
             onClick={onRemove}
             aria-label="Remove from playlist"
-            className="w-9 h-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[#FFE5E5] dark:hover:bg-[#4A2E35] hover:text-[#E56B6F] transition-all active:scale-90 cursor-pointer"
+            className="w-8 h-8 sm:w-9 sm:h-9 rounded-full flex items-center justify-center text-[var(--text-secondary)] hover:bg-[#FFE5E5] dark:hover:bg-[#4A2E35] hover:text-[#E56B6F] transition-all active:scale-90 cursor-pointer"
           >
             <Trash2 className="w-4 h-4" />
           </button>

@@ -9,8 +9,10 @@ import {
   ListMusic,
   ListPlus,
   Loader2,
+  Maximize2,
   MicVocal,
   MoonStar,
+  Music2,
   Pause,
   Play,
   Radio,
@@ -19,6 +21,8 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Subtitles,
+  Video,
   Volume2,
   AlertCircle,
 } from "lucide-react";
@@ -70,6 +74,26 @@ export function FullScreenPlayer() {
   const eqPreset = useSettingsStore((s) => s.eqPreset);
   const setEqPreset = useSettingsStore((s) => s.setEqPreset);
   const playbackMode = usePlayerStore((s) => s.playbackMode);
+  const mediaMode = usePlayerStore((s) => s.mediaMode);
+  const setMediaMode = usePlayerStore((s) => s.setMediaMode);
+  const videoCaptions = usePlayerStore((s) => s.videoCaptions);
+  const toggleVideoCaptions = usePlayerStore((s) => s.toggleVideoCaptions);
+  const videoQuality = usePlayerStore((s) => s.videoQuality);
+  const setVideoQuality = usePlayerStore((s) => s.setVideoQuality);
+
+  const cycleVideoQuality = () => {
+    const order = ["default", "hd1080", "hd720", "large", "medium"] as const;
+    const next = order[(order.indexOf(videoQuality) + 1) % order.length];
+    setVideoQuality(next);
+  };
+
+  const qualityLabel: Record<typeof videoQuality, string> = {
+    default: "Auto",
+    hd1080: "1080p",
+    hd720: "720p",
+    large: "480p",
+    medium: "360p",
+  };
 
   const cycleEqPreset = () => {
     const order: EqPreset[] = ["normal", "bass", "warm", "vocal"];
@@ -99,7 +123,7 @@ export function FullScreenPlayer() {
 
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-[var(--bg-main)] pt-safe pb-safe overflow-hidden animate-in fade-in slide-in-from-bottom-6 duration-200"
+      className="fixed inset-0 z-50 flex flex-col bg-[var(--bg-main)] pt-safe pb-safe overflow-hidden overscroll-none animate-in fade-in slide-in-from-bottom-6 duration-200"
       role="dialog"
       aria-modal="true"
       aria-label="Full screen music player"
@@ -108,7 +132,7 @@ export function FullScreenPlayer() {
       <div className="pointer-events-none absolute -top-24 -left-24 w-72 h-72 rounded-full bg-[#FFB5A7]/30 dark:bg-[#C9BDF4]/20 blur-3xl" />
       <div className="pointer-events-none absolute -bottom-24 -right-24 w-72 h-72 rounded-full bg-[#A8DFCD]/35 dark:bg-[#9FE2CB]/15 blur-3xl" />
 
-      <div className="relative z-10 flex flex-col h-full max-w-md mx-auto w-full px-6 py-4">
+      <div className="relative z-10 flex flex-col h-full max-w-md mx-auto w-full px-5 sm:px-6 py-4 overflow-hidden">
         {/* Top Bar */}
         <div className="flex items-center justify-between mb-4">
           <button
@@ -214,32 +238,107 @@ export function FullScreenPlayer() {
             onClearUpcoming={clearUpcomingQueue}
           />
         ) : (
-          <div className="flex-1 flex flex-col justify-center items-center my-2">
-            {/* Spinning Vinyl Disc + Cover */}
-            <div className="relative w-64 h-64 sm:w-72 sm:h-72 flex items-center justify-center">
-              <div
-                className={`w-full h-full rounded-full p-3 bg-gradient-to-br from-[#FFE5DD] via-[#F8D9E6] to-[#D4F1E7] dark:from-[#342E49] dark:via-[#2B273A] dark:to-[#283B3A] shadow-[0_20px_50px_rgba(62,51,56,0.16)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.5)] ${
-                  isPlaying && !isLoadingStream
-                    ? "animate-vinyl"
-                    : "animate-vinyl-paused"
+          <div className="flex-1 flex flex-col justify-center items-center my-1 min-h-0">
+            {/* Cozy Song | Video Mode Switch */}
+            <div className="inline-flex items-center gap-1 p-1 rounded-full bg-[var(--bg-card)] border border-[var(--border-soft)] shadow-2xs mb-4">
+              <button
+                type="button"
+                onClick={() => setMediaMode("audio")}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-bold transition-all active:scale-95 cursor-pointer ${
+                  mediaMode === "audio"
+                    ? "bg-gradient-to-r from-[#FFE5DD] to-[#FCE0EA] dark:from-[#3C3454] dark:to-[#2D4340] text-[#D96953] dark:text-[#E0D6FF]"
+                    : "text-[var(--text-secondary)]"
                 }`}
               >
-                <div className="relative w-full h-full rounded-full overflow-hidden ring-4 ring-white/70 dark:ring-white/10">
-                  {/* eslint-disable-next-line @next/next/no-img-element */}
-                  <img
-                    src={currentTrack.thumbnail}
-                    alt={currentTrack.title}
-                    className="w-full h-full object-cover"
-                  />
-                  {/* Vinyl center spindle */}
-                  <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
-                    <div className="w-14 h-14 rounded-full bg-[var(--bg-main)]/90 backdrop-blur-sm border-4 border-[#FFB5A7]/70 dark:border-[#C9BDF4]/60 shadow-inner flex items-center justify-center">
-                      <div className="w-3.5 h-3.5 rounded-full bg-[#FF9E8A] dark:bg-[#C9BDF4]" />
+                <Music2 className="w-3.5 h-3.5" />
+                <span>เพลง</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setMediaMode("video")}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1 rounded-full text-xs font-bold transition-all active:scale-95 cursor-pointer ${
+                  mediaMode === "video"
+                    ? "bg-gradient-to-r from-[#DDF5EC] to-[#E6E0FC] dark:from-[#273E3C] dark:to-[#3A3352] text-[#42987B] dark:text-[#9FE2CB]"
+                    : "text-[var(--text-secondary)]"
+                }`}
+              >
+                <Video className="w-3.5 h-3.5" />
+                <span>วิดีโอ</span>
+              </button>
+            </div>
+
+            {mediaMode === "video" ? (
+              <div className="w-full space-y-3">
+                {/* 16:9 Video Dock Stage (persistent YouTube iframe docks right over this box) */}
+                <div
+                  id="musi-video-stage"
+                  className="w-full aspect-video rounded-3xl bg-black/90 border border-[var(--border-soft)] shadow-lg flex items-center justify-center text-xs text-white/60"
+                >
+                  กำลังโหลดวิดีโอ...
+                </div>
+
+                {/* Video Controls: CC, Quality, Fullscreen */}
+                <div className="flex items-center justify-center gap-2">
+                  <button
+                    type="button"
+                    onClick={toggleVideoCaptions}
+                    className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-bold border active:scale-95 transition-all cursor-pointer ${
+                      videoCaptions
+                        ? "bg-[#FFE5DD] dark:bg-[#3A3352] border-[#FFB5A7] dark:border-[#C9BDF4] text-[#D96953] dark:text-[#E0D6FF]"
+                        : "bg-[var(--bg-card)] border-[var(--border-soft)] text-[var(--text-secondary)]"
+                    }`}
+                  >
+                    <Subtitles className="w-3.5 h-3.5" />
+                    <span>CC {videoCaptions ? "เปิด" : "ปิด"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={cycleVideoQuality}
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold bg-[var(--bg-card)] border border-[var(--border-soft)] text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+                  >
+                    <span>ชัด: {qualityLabel[videoQuality]}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      window.dispatchEvent(new Event("musi-video-fullscreen"))
+                    }
+                    className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full text-xs font-bold bg-[var(--bg-card)] border border-[var(--border-soft)] text-[var(--text-primary)] active:scale-95 transition-all cursor-pointer"
+                  >
+                    <Maximize2 className="w-3.5 h-3.5" />
+                    <span>เต็มจอ</span>
+                  </button>
+                </div>
+              </div>
+            ) : (
+              /* Spinning Vinyl Disc + Cover */
+              <div className="relative w-60 h-60 sm:w-68 sm:h-68 flex items-center justify-center">
+                <div
+                  className={`w-full h-full rounded-full p-3 bg-gradient-to-br from-[#FFE5DD] via-[#F8D9E6] to-[#D4F1E7] dark:from-[#342E49] dark:via-[#2B273A] dark:to-[#283B3A] shadow-[0_20px_50px_rgba(62,51,56,0.16)] dark:shadow-[0_20px_50px_rgba(0,0,0,0.5)] ${
+                    isPlaying && !isLoadingStream
+                      ? "animate-vinyl"
+                      : "animate-vinyl-paused"
+                  }`}
+                >
+                  <div className="relative w-full h-full rounded-full overflow-hidden ring-4 ring-white/70 dark:ring-white/10">
+                    {/* eslint-disable-next-line @next/next/no-img-element */}
+                    <img
+                      src={currentTrack.thumbnail}
+                      alt={currentTrack.title}
+                      className="w-full h-full object-cover"
+                    />
+                    {/* Vinyl center spindle */}
+                    <div className="absolute inset-0 flex items-center justify-center pointer-events-none">
+                      <div className="w-14 h-14 rounded-full bg-[var(--bg-main)]/90 backdrop-blur-sm border-4 border-[#FFB5A7]/70 dark:border-[#C9BDF4]/60 shadow-inner flex items-center justify-center">
+                        <div className="w-3.5 h-3.5 rounded-full bg-[#FF9E8A] dark:bg-[#C9BDF4]" />
+                      </div>
                     </div>
                   </div>
                 </div>
               </div>
-            </div>
+            )}
 
             {error && (
               <div className="mt-4 px-4 py-2 rounded-2xl bg-[#FFE7E7] dark:bg-[#492C33] text-[#C94C57] dark:text-[#FFB3BC] text-xs flex items-center gap-2 max-w-full">

@@ -20,6 +20,8 @@ export function LyricsView({ track, currentTime, onSeek }: LyricsViewProps) {
   const [lyrics, setLyrics] = useState<LyricsResult | null>(null);
   const [loading, setLoading] = useState(true);
   const [offsetSec, setOffsetSec] = useState<number>(0);
+
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
   const activeLineRef = useRef<HTMLButtonElement | null>(null);
 
   useEffect(() => {
@@ -54,7 +56,6 @@ export function LyricsView({ track, currentTime, onSeek }: LyricsViewProps) {
     saveLyricOffset(track.videoId, 0);
   };
 
-  // Apply user sync offset (+offset shifts lyrics earlier, -offset shifts lyrics later)
   const effectiveTime = currentTime + offsetSec + 0.1;
 
   const activeIndex = useMemo(() => {
@@ -70,13 +71,26 @@ export function LyricsView({ track, currentTime, onSeek }: LyricsViewProps) {
     return idx;
   }, [lyrics, effectiveTime]);
 
+  // Scroll ONLY the lyrics container directly (never use scrollIntoView on iOS,
+  // because iOS scrolls the entire viewport & pushes the fixed header into the status bar!)
   useEffect(() => {
-    if (activeLineRef.current) {
-      activeLineRef.current.scrollIntoView({
-        behavior: "smooth",
-        block: "center",
-      });
-    }
+    const container = scrollContainerRef.current;
+    const activeEl = activeLineRef.current;
+    if (!container || !activeEl) return;
+
+    const containerRect = container.getBoundingClientRect();
+    const elRect = activeEl.getBoundingClientRect();
+    const currentScrollTop = container.scrollTop;
+    const relativeTop = elRect.top - containerRect.top + currentScrollTop;
+    const targetTop = Math.max(
+      0,
+      relativeTop - container.clientHeight / 2 + elRect.height / 2
+    );
+
+    container.scrollTo({
+      top: targetTop,
+      behavior: "smooth",
+    });
   }, [activeIndex]);
 
   if (loading) {
@@ -106,7 +120,7 @@ export function LyricsView({ track, currentTime, onSeek }: LyricsViewProps) {
 
   if (lyrics.synced && lyrics.synced.length > 0) {
     return (
-      <div className="flex-1 flex flex-col min-h-0">
+      <div className="flex-1 flex flex-col min-h-0 overflow-hidden">
         {/* Sync Offset Fine-Tuner Bar */}
         <div className="flex items-center justify-center gap-1.5 py-1.5 shrink-0">
           <div className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-[var(--bg-card)]/90 border border-[var(--border-soft)] text-[11px] font-semibold text-[var(--text-secondary)] shadow-2xs">
@@ -143,8 +157,11 @@ export function LyricsView({ track, currentTime, onSeek }: LyricsViewProps) {
           </div>
         </div>
 
-        {/* Scrollable Synced Lyrics */}
-        <div className="flex-1 overflow-y-auto no-scrollbar py-6 px-2 space-y-3.5 text-center">
+        {/* Strictly vertical scrollable lyrics container (no horizontal overflow) */}
+        <div
+          ref={scrollContainerRef}
+          className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain no-scrollbar py-8 px-2 space-y-3.5 text-center"
+        >
           {lyrics.synced.map((line, i) => {
             const isActive = i === activeIndex;
             const isPast = i < activeIndex;
@@ -154,9 +171,9 @@ export function LyricsView({ track, currentTime, onSeek }: LyricsViewProps) {
                 ref={isActive ? activeLineRef : null}
                 type="button"
                 onClick={() => onSeek(Math.max(0, line.time - offsetSec))}
-                className={`block w-full px-3 py-1 rounded-2xl transition-all duration-200 cursor-pointer ${
+                className={`block w-full px-3 py-1 rounded-2xl break-words transition-colors duration-200 cursor-pointer ${
                   isActive
-                    ? "text-lg sm:text-xl font-bold text-[#E6745E] dark:text-[#E2D9FF] scale-105"
+                    ? "text-lg sm:text-xl font-bold text-[#E6745E] dark:text-[#E2D9FF]"
                     : isPast
                     ? "text-sm font-medium text-[var(--text-secondary)]/50 hover:text-[var(--text-primary)]"
                     : "text-sm font-medium text-[var(--text-secondary)]/85 hover:text-[var(--text-primary)]"
@@ -166,7 +183,7 @@ export function LyricsView({ track, currentTime, onSeek }: LyricsViewProps) {
               </button>
             );
           })}
-          <p className="text-[10px] text-[var(--text-secondary)]/60 pt-6">
+          <p className="text-[10px] text-[var(--text-secondary)]/60 pt-6 pb-8">
             แตะที่ท่อนเพลงเพื่อข้าม • กด +/- ด้านบนเพื่อปรับจังหวะให้ตรงเป๊ะ
           </p>
         </div>
@@ -175,11 +192,11 @@ export function LyricsView({ track, currentTime, onSeek }: LyricsViewProps) {
   }
 
   return (
-    <div className="flex-1 overflow-y-auto no-scrollbar py-4 px-3 text-center">
-      <p className="text-sm leading-relaxed whitespace-pre-line text-[var(--text-primary)]/90">
+    <div className="flex-1 overflow-y-auto overflow-x-hidden overscroll-contain no-scrollbar py-4 px-3 text-center">
+      <p className="text-sm leading-relaxed whitespace-pre-line break-words text-[var(--text-primary)]/90">
         {lyrics.plain}
       </p>
-      <p className="text-[10px] text-[var(--text-secondary)]/60 pt-6">
+      <p className="text-[10px] text-[var(--text-secondary)]/60 pt-6 pb-8">
         Lyrics by LRCLIB (ไม่มีข้อมูลเวลาซิงก์สำหรับเพลงนี้)
       </p>
     </div>
