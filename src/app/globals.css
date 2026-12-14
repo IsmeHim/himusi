@@ -42,13 +42,17 @@
   --accent-pink: #F5B4CA;
 }
 
-html,
+html {
+  background-color: var(--bg-main);
+  color: var(--text-primary);
+  -webkit-tap-highlight-color: transparent;
+}
+
 body {
   background-color: var(--bg-main);
   color: var(--text-primary);
-  overflow-x: hidden;
-  overscroll-behavior: none;
-  -webkit-tap-highlight-color: transparent;
+  overflow-x: clip;
+  overscroll-behavior-x: none;
 }
 
 /* iOS Safe Area utilities */
